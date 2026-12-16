@@ -102,7 +102,7 @@ export function App() {
   else if (route.name === 'movimientos' && can('movement.read_all')) page = <MovementsPage user={user} />;
   else if (route.name === 'prestamos' && can('stock.read')) page = <LoansPage user={user} />;
   else if (route.name === 'escaner' && can('container.read')) page = <ScannerPage />;
-  else if (route.name === 'usuarios' && can('admin.users.manage')) page = <UsersPage me={user} back={home} />;
+  else if (route.name === 'usuarios' && can('admin.users.manage')) page = <UsersPage me={user} back={home} onModulesChanged={refresh} />;
   else if (route.name === 'auditoria' && can('audit.read')) page = <AuditPage back={home} />;
   else if (route.name === 'tipos' && can('admin.masterdata.manage')) page = <TypesPage />;
   else if (route.name === 'buscar') page = <SearchPage />;

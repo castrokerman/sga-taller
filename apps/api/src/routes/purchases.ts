@@ -12,6 +12,7 @@ import { writeAudit } from '../audit.js';
 import { requireAuth, requirePermission } from '../auth/guard.js';
 import { withTransaction } from '../db/tx.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
+import { assertModule } from '../modules.js';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const idParams = { type: 'object', required: ['id'], properties: { id: uuid } } as const;
@@ -89,6 +90,11 @@ const qtyText = (r: Row) => `${Number(r.quantity).toLocaleString('es-ES')} ${r.u
 
 export function purchaseRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
   const { pool } = deps;
+
+  // Con el módulo de compras desactivado, nada de esto responde.
+  app.addHook('preHandler', async (request) => {
+    if (request.url.startsWith('/api/purchases')) await assertModule(pool, 'purchases');
+  });
 
   // Mis solicitudes o, para quien puede, todas.
   app.get(

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
+import { disabledModules, MODULES, moduleDef, moduleStates } from '../modules.js';
 import { writeAudit } from '../audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { hashPassword, passwordProblem } from '../auth/password.js';
@@ -28,6 +29,14 @@ async function getUser(db: pg.Pool | pg.PoolClient, id: string) {
 }
 
 async function setRoles(c: pg.PoolClient, userId: string, roleCodes: string[]) {
+  // Un rol de un módulo desactivado no se puede dar; quien ya lo tenía, lo conserva.
+  const off = (await disabledModules(c)).flatMap((m) => m.roles);
+  if (off.length) {
+    const had = (await c.query(`SELECT r.code FROM user_role ur JOIN role r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.code = ANY($2)`, [userId, off])).rows.map((x) => x.code as string);
+    const added = roleCodes.filter((r) => off.includes(r) && !had.includes(r));
+    if (added.length) throw conflict('Ese rol pertenece a un módulo desactivado por el administrador', 'MODULO_DESACTIVADO');
+    roleCodes = [...roleCodes.filter((r) => !off.includes(r)), ...had];
+  }
   const unique = [...new Set(roleCodes)];
   const roles = await c.query(`SELECT id, code FROM role WHERE code = ANY($1)`, [unique]);
   if (roles.rowCount !== unique.length) throw badRequest('Alguno de los roles indicados no existe', 'ROL_NO_EXISTE');
@@ -67,8 +76,59 @@ export function adminRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
          LEFT JOIN permission p ON p.id = rp.permission_id
         GROUP BY r.id ORDER BY r.name`,
     );
-    return { roles: r.rows };
+    // Los roles de módulos desactivados no se ofrecen.
+    const off = (await disabledModules(pool)).flatMap((m) => m.roles);
+    return { roles: r.rows.filter((x) => !off.includes(x.code)), disabledRoles: off };
   });
+
+  // ---- Módulos (solo el administrador técnico) ---------------------------
+  app.get('/api/admin/modules', { preHandler: requirePermission('admin.parameters.manage') }, async () => {
+    const states = await moduleStates(pool);
+    const modules = [];
+    for (const m of MODULES) {
+      const users = await pool.query(
+        `SELECT u.full_name AS "fullName" FROM app_user u JOIN user_role ur ON ur.user_id = u.id JOIN role r ON r.id = ur.role_id
+          WHERE r.code = ANY($1) AND u.active AND u.deleted_at IS NULL ORDER BY u.full_name`,
+        [m.roles],
+      );
+      const open = m.key === 'purchases'
+        ? (await pool.query(`SELECT count(*)::int AS n FROM purchase_request WHERE status IN ('PENDING', 'APPROVED', 'ORDERED')`)).rows[0].n
+        : 0;
+      modules.push({ key: m.key, name: m.name, description: m.description, enabled: states[m.key], roleHolders: users.rows.map((x) => x.fullName), open });
+    }
+    return { modules };
+  });
+
+  app.put(
+    '/api/admin/modules/:key',
+    {
+      preHandler: requirePermission('admin.parameters.manage'),
+      schema: {
+        params: { type: 'object', required: ['key'], properties: { key: { type: 'string', maxLength: 40 } } },
+        body: { type: 'object', required: ['enabled'], additionalProperties: false, properties: { enabled: { type: 'boolean' } } },
+      },
+    },
+    async (request) => {
+      const { key } = request.params as { key: string };
+      const { enabled } = request.body as { enabled: boolean };
+      const m = moduleDef(key);
+      if (!m) throw notFound('Ese módulo no existe');
+      return withTransaction(pool, async (c) => {
+        const before = (await moduleStates(c))[key];
+        await c.query(
+          `INSERT INTO system_parameter (key, value, description, updated_at, updated_by)
+           VALUES ($1, to_jsonb($2::boolean), $3, now(), $4)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
+          [m.parameter, enabled, `Módulo ${m.name} activo`, request.user!.id],
+        );
+        await writeAudit(c, {
+          userId: request.user!.id, action: enabled ? 'modulo.activado' : 'modulo.desactivado', entityType: 'module', entityId: key,
+          before: { activo: before }, after: { activo: enabled }, ip: request.ip, requestId: request.id,
+        });
+        return { key, enabled };
+      });
+    },
+  );
 
   app.get('/api/admin/users', { preHandler: requirePermission('admin.users.manage') }, async () => {
     const r = await pool.query(`${USER_SELECT} WHERE u.deleted_at IS NULL GROUP BY u.id ORDER BY u.full_name`);
