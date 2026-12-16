@@ -99,12 +99,17 @@ const typeCodeFrom = (name: string) =>
 /** Parte propia de una ubicación con número: prefijo del tipo y al menos dos cifras (EST03). */
 export const seqSegment = (typePrefix: string, seq: number) => `${typePrefix}${String(seq).padStart(2, '0')}`;
 
+/** prefix: lo que va delante del número en la parte propia ('' en los de «solo número»: -01). */
+const TYPE_INFO = `SELECT t.id, t.code, t.name, CASE WHEN t.number_only THEN '' ELSE t.code_prefix END AS prefix, t.code_prefix AS "codePrefix",
+       t.child_type_id AS "childTypeId", t.default_children AS "defaultChildren" FROM location_type t`;
+type TypeInfo = { id: string; code: string; name: string; prefix: string; codePrefix: string; childTypeId: string | null; defaultChildren: number };
+
 async function typeInfo(db: pg.Pool | pg.PoolClient, typeIdOrCode: { id?: string; code?: string }) {
   const r = typeIdOrCode.id
-    ? await db.query(`SELECT id, code, name, code_prefix AS prefix FROM location_type WHERE id = $1`, [typeIdOrCode.id])
-    : await db.query(`SELECT id, code, name, code_prefix AS prefix FROM location_type WHERE code = $1 AND active`, [typeIdOrCode.code]);
+    ? await db.query(`${TYPE_INFO} WHERE t.id = $1`, [typeIdOrCode.id])
+    : await db.query(`${TYPE_INFO} WHERE t.code = $1 AND t.active`, [typeIdOrCode.code]);
   if (!r.rows[0]) throw badRequest('El tipo de ubicación no existe o está desactivado', 'TIPO_NO_EXISTE');
-  return r.rows[0] as { id: string; code: string; name: string; prefix: string };
+  return r.rows[0] as TypeInfo;
 }
 
 /** El primer número libre para ese tipo dentro de esa ubicación. */
@@ -140,7 +145,7 @@ async function resolveSeq(
   if (text !== undefined) {
     const m = /(\d+)$/.exec(text.trim());
     if (!m || Number(m[1]) < 1 || Number(m[1]) > 9999) {
-      throw badRequest(`El código de una ubicación dentro de otra es ${type.prefix} y un número`, 'CODIGO_NO_VALIDO');
+      throw badRequest(type.prefix ? `El código de una ubicación dentro de otra es ${type.prefix} y un número` : 'El código de esta ubicación es solo un número', 'CODIGO_NO_VALIDO');
     }
     return Number(m[1]);
   }
@@ -171,6 +176,54 @@ async function assertParent(db: pg.PoolClient, parentId: string | null | undefin
   if (!r.rows[0].active) throw conflict('La ubicación superior está desactivada', 'UBICACION_INACTIVA');
 }
 
+type SubSettings = { numberOnly?: boolean; childTypeCode?: string | null; defaultChildren?: number };
+
+/** «Solo número» y qué sububicaciones se crean dentro de un tipo. */
+async function setSubSettings(c: pg.PoolClient, typeId: string, b: SubSettings) {
+  if (b.childTypeCode !== undefined) {
+    let childId: string | null = null;
+    if (b.childTypeCode !== null) {
+      const ch = await c.query(`SELECT id FROM location_type WHERE code = $1`, [b.childTypeCode]);
+      if (!ch.rowCount) throw badRequest('El tipo de sububicación no existe', 'TIPO_NO_EXISTE');
+      childId = ch.rows[0].id;
+      if (childId === typeId) throw badRequest('Un tipo no puede ser sububicación de sí mismo', 'TIPO_NO_VALIDO');
+    }
+    await c.query(`UPDATE location_type SET child_type_id = $2 WHERE id = $1`, [typeId, childId]);
+  }
+  if (b.defaultChildren !== undefined) await c.query(`UPDATE location_type SET default_children = $2 WHERE id = $1`, [typeId, b.defaultChildren]);
+  // Cambiar «solo número» recodifica las de ese tipo (disparador de la migración 0029).
+  if (b.numberOnly === true) await makeRoomForNumbers(c, typeId);
+  if (b.numberOnly !== undefined) await c.query(`UPDATE location_type SET number_only = $2 WHERE id = $1 AND number_only IS DISTINCT FROM $2`, [typeId, b.numberOnly]);
+}
+
+/**
+ * Antes de pasar un tipo a «solo número»: si en una misma ubicación hay, por
+ * ejemplo, un nivel -01 y un CJO01, el de este tipo pasa a un número libre
+ * detrás de todos para que no acaben los dos en -01.
+ */
+async function makeRoomForNumbers(c: pg.PoolClient, typeId: string) {
+  const parents = await c.query(`SELECT DISTINCT parent_id FROM storage_location WHERE location_type_id = $1 AND seq IS NOT NULL`, [typeId]);
+  for (const { parent_id: parentId } of parents.rows) {
+    const kids = (await c.query(
+      `SELECT l.id, l.seq, l.segment, l.location_type_id = $2 AS mine, t.number_only AS "numberOnly"
+         FROM storage_location l JOIN location_type t ON t.id = l.location_type_id WHERE l.parent_id = $1`,
+      [parentId, typeId],
+    )).rows as Array<{ id: string; seq: number | null; segment: string; mine: boolean; numberOnly: boolean }>;
+    const used = new Set<number>();
+    for (const k of kids) {
+      if (k.seq === null && /^\d{1,4}$/.test(k.segment)) used.add(Number(k.segment));
+      else if (k.seq !== null && k.numberOnly && !k.mine) used.add(k.seq);
+    }
+    let next = Math.max(0, ...used, ...kids.filter((k) => k.mine && k.seq !== null).map((k) => k.seq!)) + 1;
+    for (const k of kids.filter((x) => x.mine && x.seq !== null).sort((a, b) => a.seq! - b.seq!)) {
+      if (used.has(k.seq!)) {
+        await c.query(`UPDATE storage_location SET seq = $2, updated_at = now() WHERE id = $1`, [k.id, next]);
+        used.add(next++);
+      } else used.add(k.seq!);
+    }
+  }
+}
+
 /** Qué tipos de contenedor admite un tipo de ubicación (vacío: cualquiera). */
 async function setAllowed(c: pg.PoolClient, locationTypeId: string, codes: string[]) {
   const ids = await c.query(`SELECT id FROM container_type WHERE code = ANY($1)`, [codes]);
@@ -188,7 +241,9 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
   app.get('/api/location-types', { preHandler: requirePermission('location.read') }, async () => {
     const r = await pool.query(
       `SELECT t.code, t.name, t.active, t.code_prefix AS "codePrefix", t.sort_order AS "sortOrder",
-              t.holds_content AS "holdsContent",
+              t.holds_content AS "holdsContent", t.number_only AS "numberOnly", CASE WHEN t.number_only THEN '' ELSE t.code_prefix END AS "segmentPrefix",
+              (SELECT ch.code FROM location_type ch WHERE ch.id = t.child_type_id) AS "childTypeCode",
+              t.default_children AS "defaultChildren",
               coalesce((SELECT array_agg(ct.code ORDER BY ct.name) FROM location_type_container_type x
                           JOIN container_type ct ON ct.id = x.container_type_id WHERE x.location_type_id = t.id), '{}') AS "allowedContainerTypes",
               (SELECT count(*)::int FROM storage_location l WHERE l.location_type_id = t.id) AS "locationCount"
@@ -230,12 +285,15 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             codePrefix: { type: 'string', pattern: '^[A-Z]{1,6}$' },
             holdsContent: { type: 'boolean' },
             allowedContainerTypes: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', maxLength: 30 } },
+            numberOnly: { type: 'boolean' },
+            childTypeCode: { type: ['string', 'null'], maxLength: 30 },
+            defaultChildren: { type: 'integer', minimum: 0, maximum: 50 },
           },
         },
       },
     },
     async (request, reply) => {
-      const body = request.body as { code?: string; name: string; codePrefix: string; holdsContent?: boolean; allowedContainerTypes?: string[] };
+      const body = request.body as { code?: string; name: string; codePrefix: string; holdsContent?: boolean; allowedContainerTypes?: string[] } & SubSettings;
       const code = body.code ?? typeCodeFrom(body.name);
       const exists = await pool.query(`SELECT code, code_prefix FROM location_type WHERE code = $1 OR code_prefix = $2`, [code, body.codePrefix]);
       if (exists.rowCount) {
@@ -249,6 +307,7 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
           code, body.name.trim(), body.codePrefix, body.holdsContent ?? false,
         ]);
         if (body.allowedContainerTypes) await setAllowed(c, r.rows[0].id, body.allowedContainerTypes);
+        await setSubSettings(c, r.rows[0].id, body);
       });
       await writeAudit(pool, {
         userId: request.user!.id, action: 'tipo_ubicacion.alta', entityType: 'location_type', entityId: code,
@@ -274,21 +333,26 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             active: { type: 'boolean' },
             holdsContent: { type: 'boolean' },
             allowedContainerTypes: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', maxLength: 30 } },
+            numberOnly: { type: 'boolean' },
+            childTypeCode: { type: ['string', 'null'], maxLength: 30 },
+            defaultChildren: { type: 'integer', minimum: 0, maximum: 50 },
           },
         },
       },
     },
     async (request) => {
       const { code } = request.params as { code: string };
-      const body = request.body as { name?: string; codePrefix?: string; active?: boolean; holdsContent?: boolean; allowedContainerTypes?: string[] };
+      const body = request.body as { name?: string; codePrefix?: string; active?: boolean; holdsContent?: boolean; allowedContainerTypes?: string[] } & SubSettings;
       return withTransaction(pool, async (c) => {
-        const before = (await c.query(`SELECT id, name, code_prefix, active FROM location_type WHERE code = $1 FOR UPDATE`, [code])).rows[0];
+        const before = (await c.query(`SELECT id, name, code_prefix, active, number_only FROM location_type WHERE code = $1 FOR UPDATE`, [code])).rows[0];
         if (!before) throw notFound('El tipo de ubicación no existe');
         if (body.codePrefix && body.codePrefix !== before.code_prefix) {
           const dup = await c.query(`SELECT name FROM location_type WHERE code_prefix = $1`, [body.codePrefix]);
           if (dup.rowCount) throw conflict(`El prefijo ${body.codePrefix} ya lo usa «${dup.rows[0].name}»`, 'TIPO_DUPLICADO');
         }
-        const affected = body.codePrefix && body.codePrefix !== before.code_prefix
+        const recodes = (body.codePrefix && body.codePrefix !== before.code_prefix) ||
+          (body.numberOnly !== undefined && body.numberOnly !== before.number_only);
+        const affected = recodes
           ? (await c.query(
               `WITH RECURSIVE down AS (
                  SELECT id FROM storage_location WHERE location_type_id = $1 AND seq IS NOT NULL
@@ -301,6 +365,7 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
           [before.id, body.name?.trim() ?? null, body.codePrefix ?? null, body.active ?? null, body.holdsContent ?? null],
         );
         if (body.allowedContainerTypes) await setAllowed(c, before.id, body.allowedContainerTypes);
+        await setSubSettings(c, before.id, body);
         await writeAudit(c, {
           userId: request.user!.id, action: 'tipo_ubicacion.modificacion', entityType: 'location_type', entityId: code,
           before: { name: before.name, codePrefix: before.code_prefix, active: before.active },
@@ -366,6 +431,7 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             maxCapacity: { type: 'integer', minimum: 1, maximum: 100000 },
             allowedHazardClasses: { type: 'array', maxItems: 10, items: { type: 'string', pattern: '^[A-Z_]{2,20}$' } },
             restrictionsNote: { type: 'string', maxLength: 500 },
+            children: { type: 'integer', minimum: 0, maximum: 50 },
           },
         },
       },
@@ -373,7 +439,7 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
     async (request, reply) => {
       const body = request.body as {
         code?: string; segment?: string; seq?: number; name: string; description?: string; parentId?: string; typeCode: string;
-        maxCapacity?: number; allowedHazardClasses?: string[]; restrictionsNote?: string;
+        maxCapacity?: number; allowedHazardClasses?: string[]; restrictionsNote?: string; children?: number;
       };
       if (!body.parentId && body.code === undefined && body.segment === undefined) throw badRequest('Indica el código', 'CODIGO_NO_VALIDO');
       const location = await withTransaction(pool, async (c) => {
@@ -401,13 +467,30 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             body.restrictionsNote?.trim() || null, seq,
           ],
         );
-        const result = await getLocation(c, created.rows[0].id);
+        const id = created.rows[0].id as string;
+
+        // Sus sububicaciones: niveles de una estantería, cajones de una cajonera… (-01, -02…)
+        const subs: string[] = [];
+        if (body.children) {
+          if (!type.childTypeId) throw badRequest(`Un tipo «${type.name}» no tiene sububicaciones definidas`, 'SIN_SUBUBICACIONES');
+          const child = await typeInfo(c, { id: type.childTypeId });
+          for (let i = 1; i <= body.children; i++) {
+            const r = await c.query(
+              `INSERT INTO storage_location (qr_token, segment, seq, name, parent_id, location_type_id)
+               VALUES ($1, $2, $3, $4, $5, $6) RETURNING code`,
+              [newQrToken(), seqSegment(child.prefix, i), i, `${child.name} ${i}`, id, child.id],
+            );
+            subs.push(r.rows[0].code);
+          }
+        }
+
+        const result = await getLocation(c, id);
         await writeAudit(c, {
           userId: request.user!.id, action: 'ubicacion.alta', entityType: 'storage_location', entityId: result.id,
-          after: { code: result.code, name: result.name, typeCode: result.typeCode, parentId: result.parentId },
+          after: { code: result.code, name: result.name, typeCode: result.typeCode, parentId: result.parentId, ...(subs.length ? { sububicaciones: subs } : {}) },
           ip: request.ip, requestId: request.id,
         });
-        return result;
+        return { ...result, childCodes: subs };
       });
       reply.code(201);
       return { location };
@@ -829,10 +912,10 @@ export function locationRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
 async function recodePlan(db: pg.Pool | pg.PoolClient) {
   const rows = (
     await db.query(
-      `SELECT l.id, l.parent_id AS "parentId", l.code, l.segment, l.seq, l.location_type_id AS "typeId", t.code_prefix AS prefix
+      `SELECT l.id, l.parent_id AS "parentId", l.code, l.segment, l.seq, l.location_type_id AS "typeId", CASE WHEN t.number_only THEN '' ELSE t.code_prefix END AS prefix, t.number_only AS "numberOnly"
          FROM storage_location l JOIN location_type t ON t.id = l.location_type_id`,
     )
-  ).rows as Array<{ id: string; parentId: string | null; code: string; segment: string; seq: number | null; typeId: string; prefix: string }>;
+  ).rows as Array<{ id: string; parentId: string | null; code: string; segment: string; seq: number | null; typeId: string; prefix: string; numberOnly: boolean }>;
 
   const children = new Map<string | null, typeof rows>();
   for (const r of rows) children.set(r.parentId, [...(children.get(r.parentId) ?? []), r]);
@@ -844,12 +927,14 @@ async function recodePlan(db: pg.Pool | pg.PoolClient) {
     // Números ya ocupados por tipo dentro de esta ubicación.
     const used = new Map<string, Set<number>>();
     const usedOf = (typeId: string) => used.get(typeId) ?? used.set(typeId, new Set()).get(typeId)!;
-    for (const k of kids) if (k.seq !== null) usedOf(k.typeId).add(k.seq);
+    // Los de «solo número» comparten numeración: no puede haber dos -01.
+    const key = (k: { typeId: string; numberOnly: boolean }) => (k.numberOnly ? 'NUM' : k.typeId);
+    for (const k of kids) if (k.seq !== null) usedOf(key(k)).add(k.seq);
     for (const k of kids) {
       let seq: number | null = null;
       let segment = k.segment;
       if (parentId !== null && k.seq === null) {
-        const taken = usedOf(k.typeId);
+        const taken = usedOf(key(k));
         const m = /(\d+)$/.exec(k.segment);
         let n = m ? Number(m[1]) : 0;
         if (!(n >= 1 && n <= 9999) || taken.has(n)) {

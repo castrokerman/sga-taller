@@ -588,7 +588,16 @@ export const photoUrl = (id: string, size: 'thumb' | 'image' = 'thumb') => `/api
 export interface LocationType {
   code: string; name: string; active: boolean; codePrefix: string; sortOrder: number; locationCount: number;
   holdsContent: boolean; allowedContainerTypes: string[];
+  /** Dentro de otra, solo el número: ALM-EST01-01. */
+  numberOnly: boolean;
+  /** Lo que va delante del número en el código ('' si es «solo número»). */
+  segmentPrefix: string;
+  /** Sububicaciones que se crean al dar de alta una de este tipo, y cuántas por defecto. */
+  childTypeCode: string | null;
+  defaultChildren: number;
 }
+/** Cómo se ve la parte propia de un tipo: «EST01» o «01». */
+export const segmentExample = (t: { segmentPrefix: string }) => `${t.segmentPrefix}01`;
 export interface ContainerType { code: string; name: string; codePrefix: string; defaultReusePolicy: string; active: boolean; containerCount: number }
 export interface ScanHit { kind: 'container' | 'location' | 'equipment' | 'material'; id: string; code: string; name: string | null }
 export type LabelFormat = '4x6' | 'a4-24';
@@ -725,7 +734,7 @@ export const api = {
   locationTypes: () => request<{ types: LocationType[] }>('GET', '/api/location-types'),
   createLocationType: (data: { name: string; codePrefix: string; holdsContent?: boolean; allowedContainerTypes?: string[] }) =>
     request<{ type: LocationType }>('POST', '/api/location-types', data),
-  updateLocationType: (code: string, data: { name?: string; codePrefix?: string; active?: boolean; holdsContent?: boolean; allowedContainerTypes?: string[] }) =>
+  updateLocationType: (code: string, data: { name?: string; codePrefix?: string; active?: boolean; holdsContent?: boolean; allowedContainerTypes?: string[]; numberOnly?: boolean; childTypeCode?: string | null; defaultChildren?: number }) =>
     request<{ recoded: number }>('PATCH', `/api/location-types/${code}`, data),
   updateContainerType: (code: string, data: { name?: string; codePrefix?: string; defaultReusePolicy?: string; active?: boolean }) =>
     request<{ recoded: number }>('PATCH', `/api/container-types/${code}`, data),
@@ -748,8 +757,8 @@ export const api = {
   deleteLocation: (id: string) => request<{ ok: true; code: string }>('DELETE', `/api/locations/${id}`),
   rootLocations: () => request<{ locations: LocationSummary[] }>('GET', '/api/locations'),
   location: (id: string) => request<LocationDetail>('GET', `/api/locations/${id}`),
-  createLocation: (data: { segment?: string; seq?: number; name: string; typeCode: string; parentId?: string; maxCapacity?: number }) =>
-    request<{ location: LocationSummary }>('POST', '/api/locations', data),
+  createLocation: (data: { segment?: string; seq?: number; name: string; typeCode: string; parentId?: string; maxCapacity?: number; children?: number }) =>
+    request<{ location: LocationSummary & { childCodes: string[] } }>('POST', '/api/locations', data),
   updateLocation: (id: string, data: { segment?: string; seq?: number; typeCode?: string; name?: string; maxCapacity?: number | null; active?: boolean }) =>
     request<{ location: LocationSummary; descendantsRecoded: number }>('PATCH', `/api/locations/${id}`, data),
   bulkLocations: (items: Array<{ id: string } & Record<string, unknown>>) =>

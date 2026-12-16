@@ -66,7 +66,9 @@ beforeAll(async () => {
   await seedDemoUsers(pool);
   // Las pruebas usan códigos con prefijos de una letra: P01, E01, N01, S01.
   await pool.query(
-    `UPDATE location_type SET code_prefix = x.p FROM (VALUES ('PASILLO', 'P'), ('ESTANTERIA', 'E'), ('NIVEL', 'N'), ('POSICION', 'S')) AS x (c, p) WHERE code = x.c`,
+    `UPDATE location_type SET code_prefix = x.p FROM (VALUES ('PASILLO', 'P'), ('ESTANTERIA', 'E'), ('NIVEL', 'N'), ('POSICION', 'S')) AS x (c, p) WHERE code = x.c;
+     -- Estas pruebas son de la codificación con prefijo: los niveles y cajones aquí no van «solo con número».
+     UPDATE location_type SET number_only = false`,
   );
   await pool.query(`UPDATE app_user SET must_change_password = false`);
   // Estas pruebas guardan contenido suelto en zonas: aquí la zona hace de contenedor.

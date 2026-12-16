@@ -511,3 +511,32 @@ Los **contenedores de dentro** se mueven a otro sitio del taller con lo que
 lleven. Con varias cosas, «Lo mismo para todas» marca la misma opción en
 todas. El botón dice cuántas faltan por decidir; cuando no falta ninguna,
 «Retirar» lo hace todo de una vez.
+
+## Sububicaciones: niveles y cajones -01, -02…
+
+Desde el 16/12/2026 los **niveles** y los **cajones** se codifican solo con
+el número: `ALM1-EST01-01` es el nivel 1 de la estantería ALM1-EST01, y
+`ALM1-CJN01-03` el cajón 3 de la cajonera. Las posiciones siguen con su
+prefijo: `ALM1-EST01-02-POS01`.
+
+- **Al actualizar**, los niveles y cajones que ya existían se recodifican
+  solos (`…-EST03-NIV02` pasa a `…-EST03-02`), y con ellos lo que tengan
+  dentro. Las etiquetas QR impresas siguen funcionando porque el QR no lleva
+  el código, pero el texto impreso queda antiguo: conviene reimprimirlas.
+  Si un armario tenía niveles y cajones con el mismo número, los cajones
+  pasan a los números siguientes para que no se repitan.
+- **Al crear** una estantería o un armario, el formulario pregunta cuántos
+  niveles crear dentro (4 por defecto); en una cajonera, cuántos cajones
+  (5). Se crean con el número y un nombre («Nivel 1», «Cajón 1»…). Pon 0
+  para no crear ninguno; siempre se pueden añadir más luego, con el
+  siguiente número libre.
+- **Configurarlo** (solo el administrador): en **Tipos → Sububicaciones** se
+  elige qué crea dentro cada tipo, cuántas por defecto y qué tipos van «solo
+  con número». Cambiar esto último recodifica las ubicaciones de ese tipo.
+
+Qué probar:
+
+- [ ] Crear una estantería con 4 niveles y ver ALM…-01 a -04.
+- [ ] Crear una cajonera con sus cajones.
+- [ ] Añadir a mano un nivel más y ver que propone el -05.
+- [ ] Comprobar que los niveles antiguos del piloto se han recodificado.
