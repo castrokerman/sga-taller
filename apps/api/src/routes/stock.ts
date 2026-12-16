@@ -6,9 +6,10 @@ import { withTransaction } from '../db/tx.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { idempotent } from '../idempotency.js';
 import {
-  applyLine, assertCanTake, checkQuantity, freeFor, reserve, unitTargets, createMovement, emptyDisposable, findOrCreateLot, getMaterial, lockBalance, placeCode, resolvePlace,
+  applyLine, checkQuantity, reserve, unitTargets, createMovement, emptyDisposable, findOrCreateLot, getMaterial, lockBalance, placeCode, resolvePlace,
   type Balance, type MaterialInfo,
 } from '../inventory/stock.js';
+import { applyReservedMove, guardReserved, planReservedMove } from '../inventory/reserved.js';
 import { getParameter } from '../warehouse/queries.js';
 import { BALANCE_SELECT, LOAN_SELECT, MOVEMENT_LINE_SELECT } from './materials.js';
 
@@ -19,24 +20,6 @@ const text = (max: number) => ({ type: 'string', maxLength: max }) as const;
 
 const fmt = (n: number | null, unit: string) =>
   n === null ? '' : `${n.toLocaleString('es-ES', { maximumFractionDigits: 4 })} ${unit}`;
-
-/**
- * Una retirada, un traslado o un préstamo no puede tocar lo reservado para un
- * proyecto o una persona, salvo sus responsables y los responsables de almacén.
- */
-async function checkFree(c: pg.PoolClient, user: { id: string; permissions: string[] }, b: Balance, m: MaterialInfo, quantity: number) {
-  if (m.tracking === 'NOT_TRACKED' || b.quantity === null) return;
-  const free = await freeFor(c, b, user);
-  if (free !== null && quantity > free && free < b.quantity) {
-    throw new AppError(
-      409,
-      'MATERIAL_RESTRINGIDO',
-      free > 0
-        ? `Solo ${fmt(free, m.unitCode)} están libres; el resto está reservado para un proyecto o una persona: pídeselo a su responsable`
-        : `Está reservado para un proyecto o una persona: solo su responsable o el responsable de almacén pueden sacarlo`,
-    );
-  }
-}
 
 /** Lo que se devuelve tras cada operación: el saldo que queda y avisos. */
 interface OpResult {
@@ -228,9 +211,10 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
         const b = request.body as { balanceId: string; quantity?: number; reason?: string; exhausted: boolean };
         return withTransaction(pool, async (c) => {
           const bal = await lockBalance(c, b.balanceId);
-          await assertCanTake(c, request.user!, bal.containerId, 'sacar');
           const m = await getMaterial(c, bal.materialId);
           const code = await placeCode(c, bal.containerId, bal.locationId);
+          let auth: { viaAuthorization: number; codes: string[] } = { viaAuthorization: 0, codes: [] };
+          if (m.tracking === 'NOT_TRACKED') auth = await guardReserved(c, request.user!, bal, m, null, 'sacar');
           const mv = await createMovement(c, { type: 'WITHDRAWAL', userId: request.user!.id, reason: b.reason });
 
           let taken: number | null = null;
@@ -240,7 +224,7 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             if (b.exhausted) note = '. Marcado como agotado en ese sitio';
           } else {
             const wanted = checkQuantity(m, b.quantity)!;
-            await checkFree(c, request.user!, bal, m, wanted);
+            auth = await guardReserved(c, request.user!, bal, m, wanted, 'sacar');
             if (m.tracking === 'EXACT') {
               if (wanted > bal.quantity!) {
                 throw conflict(`Solo hay ${fmt(bal.quantity, m.unitCode)} en ${code}`, 'STOCK_INSUFICIENTE');
@@ -256,6 +240,7 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
           const remaining = m.tracking === 'NOT_TRACKED' ? null : Math.max(0, (bal.quantity ?? 0) - (taken ?? 0));
           await audit(c, request, 'stock.retirada', mv.id, {
             movimiento: mv.number, material: m.internalRef, sitio: code, cantidad: taken, motivo: b.reason ?? null,
+            ...(auth.codes.length ? { autorizacion: auth.codes } : {}),
           });
           return {
             movementNumber: mv.number,
@@ -285,7 +270,6 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
         const b = request.body as { balanceId: string; quantity?: number; toContainerId?: string; toLocationId?: string; reason?: string };
         return withTransaction(pool, async (c) => {
           const bal = await lockBalance(c, b.balanceId);
-          await assertCanTake(c, request.user!, bal.containerId, 'trasladar');
           const m = await getMaterial(c, bal.materialId);
           const from = await placeCode(c, bal.containerId, bal.locationId);
           const to = await resolvePlace(c, { containerId: b.toContainerId, locationId: b.toLocationId });
@@ -293,14 +277,19 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
             throw conflict(`El contenido ya está en ${to.code}`, 'MISMO_LUGAR');
           }
           const quantity = m.tracking === 'NOT_TRACKED' ? null : checkQuantity(m, b.quantity ?? bal.quantity)!;
-          if (quantity !== null) {
-            await checkFree(c, request.user!, bal, m, quantity);
-            if (quantity > bal.quantity!) throw conflict(`Solo hay ${fmt(bal.quantity, m.unitCode)} en ${from}`, 'STOCK_INSUFICIENTE');
-          }
+          if (quantity !== null && quantity > bal.quantity!) throw conflict(`Solo hay ${fmt(bal.quantity, m.unitCode)} en ${from}`, 'STOCK_INSUFICIENTE');
+          const auth = await guardReserved(c, request.user!, bal, m, quantity, 'trasladar');
+          // Lo reservado viaja con el contenido.
+          const moves = quantity === null ? [] : await planReservedMove(c, request.user!, bal, quantity, auth.viaAuthorization);
           const mv = await createMovement(c, { type: 'TRANSFER', userId: request.user!.id, reason: b.reason });
           await applyLine(c, mv, 1, { material: m, lotId: bal.lotId, containerId: bal.containerId, locationId: bal.locationId, delta: quantity === null ? null : -quantity, presence: false });
           await applyLine(c, mv, 2, { material: m, lotId: bal.lotId, containerId: to.containerId, locationId: to.locationId, delta: quantity, presence: true });
-          await audit(c, request, 'stock.traslado', mv.id, { movimiento: mv.number, material: m.internalRef, de: from, a: to.code, cantidad: quantity });
+          await applyReservedMove(c, { materialId: m.id, lotId: bal.lotId, containerId: to.containerId, locationId: to.locationId }, moves);
+          await audit(c, request, 'stock.traslado', mv.id, {
+            movimiento: mv.number, material: m.internalRef, de: from, a: to.code, cantidad: quantity,
+            ...(auth.codes.length ? { autorizacion: auth.codes } : {}),
+            ...(moves.length ? { reservaQueViaja: moves.reduce((s, x) => s + x.quantity, 0) } : {}),
+          });
           return {
             movementNumber: mv.number,
             remaining: quantity === null ? null : bal.quantity! - quantity,
@@ -451,16 +440,15 @@ export function stockRoutes(app: FastifyInstance, deps: { pool: pg.Pool }) {
         }
         const out = await withTransaction(pool, async (c) => {
           const bal = await lockBalance(c, b.balanceId);
-          await assertCanTake(c, request.user!, bal.containerId, 'prestar');
           const m = await getMaterial(c, bal.materialId);
           if (!m.isLoanable) throw conflict(`${m.description} no está marcado como herramienta prestable`, 'NO_PRESTABLE');
           if (m.tracking === 'NOT_TRACKED') throw conflict('Para prestar algo hay que llevar su cantidad', 'NO_PRESTABLE');
           const borrower = await c.query(`SELECT full_name FROM app_user WHERE id = $1 AND active`, [borrowerId]);
           if (!borrower.rowCount) throw badRequest('La persona indicada no existe');
           const quantity = checkQuantity(m, b.quantity ?? 1)!;
-          await checkFree(c, request.user!, bal, m, quantity);
           const code = await placeCode(c, bal.containerId, bal.locationId);
           if (quantity > bal.quantity!) throw conflict(`Solo hay ${fmt(bal.quantity, m.unitCode)} en ${code}`, 'STOCK_INSUFICIENTE');
+          await guardReserved(c, request.user!, bal, m, quantity, 'prestar');
 
           let due: Date;
           if (b.dueDate) {
