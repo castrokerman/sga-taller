@@ -21,6 +21,7 @@ import { inboundRoutes } from './routes/inbound.js';
 import { projectRoutes } from './routes/projects.js';
 import { preReceiptRoutes } from './routes/prereceipts.js';
 import { purchaseRoutes } from './routes/purchases.js';
+import { authorizationRoutes } from './routes/authorizations.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -106,6 +107,7 @@ export async function buildApp(deps: { pool: pg.Pool; config: Config }): Promise
   projectRoutes(app, { pool });
   preReceiptRoutes(app, { pool });
   purchaseRoutes(app, { pool });
+  authorizationRoutes(app, { pool });
 
   return app;
 }

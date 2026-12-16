@@ -457,12 +457,12 @@ export interface AppNotification {
   createdAt: string;
   readAt: string | null;
   /** De un comentario o de una recepción pendiente de identificar. */
-  kind: 'note' | 'inbound' | 'departure' | 'purchase';
+  kind: 'note' | 'inbound' | 'departure' | 'purchase' | 'authorization';
   noteId: string | null;
   /** El comentario es una respuesta a otro. */
   isReply?: boolean;
   body: string;
-  entityType: EntityType | 'inbound' | 'departure' | 'purchase';
+  entityType: EntityType | 'inbound' | 'departure' | 'purchase' | 'authorization';
   inboundStatus: InboundStatus | null;
   /** Una recepción que me toca identificar y sigue pendiente. */
   actionNeeded: boolean | null;
@@ -630,7 +630,52 @@ export interface PurchaseInput {
   neededBy?: string | null; suggestedSupplier?: string; reference?: string; estimatedPrice?: number | null; reason?: string;
 }
 
+// ---- Autorizaciones para usar lo reservado (Fase 4) --------------------------
+export type AuthorizationStatus = 'PENDING' | 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED' | 'FULFILLED' | 'CANCELLED' | 'EXPIRED';
+export interface Authorization {
+  id: string;
+  code: string;
+  status: AuthorizationStatus;
+  materialId: string;
+  internalRef: string;
+  description: string;
+  unitCode: string;
+  quantityTracking: Tracking;
+  lotCode: string | null;
+  containerId: string | null;
+  locationId: string | null;
+  placeCode: string;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  responsibleUserId: string | null;
+  responsibleName: string | null;
+  byContainer: boolean;
+  quantityRequested: number;
+  quantityAuthorized: number | null;
+  quantityUsed: number;
+  reason: string;
+  requesterId: string;
+  requester: string;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionComment: string | null;
+  expiresAt: string | null;
+  closedAt: string | null;
+  cancelledBy: string | null;
+}
+
 export const api = {
+  authorizations: (scope: 'mine' | 'todo' | 'all') =>
+    request<{ items: Authorization[]; toDecide: number; canSeeAll: boolean }>('GET', `/api/authorizations?scope=${scope}`),
+  authorizationsCount: () => request<{ toDecide: number; mineReady: number }>('GET', '/api/authorizations/count'),
+  authorization: (id: string) => request<{ item: Authorization; canDecide: boolean; canCancel: boolean }>('GET', `/api/authorizations/${id}`),
+  requestAuthorization: (data: { balanceId: string; quantity?: number; reason: string }) =>
+    request<{ id: string; code: string; warning: string | null }>('POST', '/api/authorizations', data),
+  decideAuthorization: (id: string, data: { approve: boolean; quantity?: number; comment?: string }) =>
+    request<{ item: Authorization }>('POST', `/api/authorizations/${id}/decide`, data),
+  cancelAuthorization: (id: string) => request<{ item: Authorization }>('POST', `/api/authorizations/${id}/cancel`),
   purchases: (scope: 'mine' | 'all' = 'mine') =>
     request<{ items: Purchase[]; canSeeAll: boolean; canManage: boolean; canRequest: boolean }>('GET', `/api/purchases?scope=${scope}`),
   purchasesCount: () => request<{ toProcess: number | null; mineOpen: number }>('GET', '/api/purchases/count'),
