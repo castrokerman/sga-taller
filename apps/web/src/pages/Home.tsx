@@ -33,6 +33,7 @@ const GROUPS: Group[] = [
       { icon: '🔀', title: 'Mover contenedor', text: 'A otro sitio del taller', path: 'mover', permission: 'container.move' },
       { icon: '📬', title: 'Recepciones', text: 'Lo que falta por identificar', path: 'recepciones' },
       { icon: '🚚', title: 'Pre-recepciones', text: 'Avisar de lo que esperas que llegue', path: 'prerecepciones' },
+      { icon: '🛒', title: 'Solicitud de compra', text: 'Pedir que se compre algo', path: 'compras', permission: 'purchase.request' },
       { icon: '🔎', title: 'Buscador', text: 'Dónde está cada cosa', path: 'buscar', permission: 'location.read' },
     ],
   },
@@ -69,9 +70,13 @@ const GROUPS: Group[] = [
 export function HomePage({ user }: { user: User }) {
   const can = (permission?: string) => !permission || user.permissions.includes(permission);
   const [pending, setPending] = useState<{ mine: number; received: number; total: number | null } | null>(null);
+  const [purchases, setPurchases] = useState<{ toProcess: number | null; mineOpen: number } | null>(null);
   useEffect(() => {
     api.inboundCount().then(setPending).catch(() => undefined);
+    api.purchasesCount().then(setPurchases).catch(() => undefined);
   }, []);
+  // Compras ve lo que tiene por tramitar; los demás, sus solicitudes en curso.
+  const purchaseCount = purchases ? (purchases.toProcess ?? purchases.mineOpen) : 0;
 
   // En la tarjeta de Recepciones: todas las pendientes para quien las gestiona; las suyas para los demás.
   const pendingCount = pending ? (pending.total ?? pending.mine + pending.received) : 0;
@@ -109,13 +114,16 @@ export function HomePage({ user }: { user: User }) {
                   <span className="tile-icon" aria-hidden="true">{t.icon}</span>
                   {t.title}
                   {t.path === 'recepciones' && pendingCount > 0 && <b className="tile-count">{pendingCount}</b>}
+                  {t.path === 'compras' && purchaseCount > 0 && <b className="tile-count">{purchaseCount}</b>}
                 </strong>
                 {t.text !== '' && <span>
                   {t.path === 'prestamos' && !can('loan.read_all')
                     ? 'Lo que tienes prestado'
                     : t.path === 'proyectos' && !can('project.manage')
                       ? 'Los proyectos en los que estás'
-                      : t.text}
+                      : t.path === 'compras' && can('purchase.manage')
+                        ? 'Aprobar y tramitar lo que se pide'
+                        : t.text}
                 </span>}
               </a>
             ))}
@@ -123,7 +131,7 @@ export function HomePage({ user }: { user: User }) {
         </section>
       ))}
 
-      <p className="home-soon">Próximamente: Mapa del taller · Autorizaciones (fase 4) · Documentación (fase 5)</p>
+      <p className="home-soon">Próximamente: Mapa del taller · Autorizaciones de material reservado (fase 4) · Documentación (fase 5)</p>
     </>
   );
 }

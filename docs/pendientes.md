@@ -5,9 +5,6 @@ aquí y pasa a las instrucciones de su fase.
 
 ## Fase 4
 
-- Rol nuevo: **Responsable de compra**.
-- Tarjeta nueva en Día a día: **Solicitud de compra** de material de
-  laboratorio.
 - Pedir autorización para usar lo reservado a otro proyecto o persona.
 
 ## Notas
