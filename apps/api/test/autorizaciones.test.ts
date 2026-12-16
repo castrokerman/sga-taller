@@ -74,7 +74,9 @@ beforeAll(async () => {
   await ensureFirstAdmin(pool, config);
   await seedDemoUsers(pool);
   await pool.query(`UPDATE app_user SET must_change_password = false`);
-  [almacen, usuario, proyecto, consulta] = await Promise.all(['demo.almacen', 'demo.usuario', 'demo.proyecto', 'demo.consulta'].map(sessionOf));
+  [almacen, usuario, proyecto, consulta] = (await Promise.all(
+    ['demo.almacen', 'demo.usuario', 'demo.proyecto', 'demo.consulta'].map(sessionOf),
+  )) as [Cookie, Cookie, Cookie, Cookie];
   for (const u of (await pool.query(`SELECT id, username FROM app_user`)).rows) ids[u.username] = u.id;
 
   location = (await call('POST', '/api/locations', almacen, { code: 'AUT', name: 'FICTICIO Zona', typeCode: 'ZONA' })).json().location.id;
