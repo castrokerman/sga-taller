@@ -760,3 +760,6 @@ h2 .loan-chip-wrap { flex-direction: row; align-items: center; gap: 0.5rem; vert
 .module-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--border, #ddd); }
 .module-off strong { opacity: .75; }
 .small { font-size: .85em; }
+
+/* Sububicaciones (Tipos) */
+.types-table input.input-narrow, .input-narrow { width: 4.5rem; text-align: right; }

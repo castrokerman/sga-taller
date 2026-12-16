@@ -110,7 +110,8 @@ export function TypesPage() {
         <h3>Tipos de ubicación</h3>
         <p className="muted">
           Dentro de otra ubicación, el código es el de la superior, el prefijo del tipo y un número:{' '}
-          <span className="mono">ALM-A-PAS01-EST03-NIV02</span>. Las zonas de primer nivel tienen código libre.
+          <span className="mono">ALM-A-PAS01-EST03</span>. Los niveles y cajones llevan solo el número:{' '}
+          <span className="mono">ALM-A-PAS01-EST03-02</span>. Las zonas de primer nivel tienen código libre.
         </p>
         <div className="table-wrap card">
           <table className="types-table">
@@ -151,7 +152,7 @@ export function TypesPage() {
                 ) : (
                   <tr key={t.code} className={t.active ? undefined : 'row-off'}>
                     <td>{t.name}</td>
-                    <td className="mono">{t.codePrefix}01</td>
+                    <td className="mono">{t.numberOnly ? <>-01 <span className="muted small">(solo número)</span></> : `${t.codePrefix}01`}</td>
                     <td>{t.holdsContent ? <strong>Contenido directamente</strong> : 'Solo contenedores'}</td>
                     <td>
                       {t.allowedContainerTypes.length === 0
@@ -175,6 +176,13 @@ export function TypesPage() {
           })}
         />
       </section>
+
+      <SubLocations types={locationTypes} onSave={(code, v, label) => run(async () => {
+        const r = await api.updateLocationType(code, v);
+        return r.recoded
+          ? `${label}: guardado. Se han recodificado ${r.recoded} ubicaciones; sus etiquetas QR siguen funcionando, pero conviene reimprimirlas.`
+          : `${label}: guardado`;
+      })} />
 
       <section>
         <h3>Tipos de contenedor</h3>
@@ -533,5 +541,94 @@ function NewType(props: {
         <button className="btn btn-primary">Añadir tipo</button>
       </div>
     </form>
+  );
+}
+
+/** Qué se crea dentro de cada tipo (niveles de una estantería…) y si va «solo con número». */
+function SubLocations(props: {
+  types: LocationType[];
+  onSave: (code: string, v: { numberOnly: boolean; childTypeCode: string | null; defaultChildren: number }, label: string) => void;
+}) {
+  const [draft, setDraft] = useState<Record<string, { numberOnly: boolean; childTypeCode: string | null; defaultChildren: string }>>({});
+  const types = props.types.filter((t) => t.active);
+  const val = (t: LocationType) => draft[t.code] ?? { numberOnly: t.numberOnly, childTypeCode: t.childTypeCode, defaultChildren: String(t.defaultChildren) };
+  const set = (t: LocationType, v: Partial<ReturnType<typeof val>>) => setDraft((d) => ({ ...d, [t.code]: { ...val(t), ...v } }));
+  const changed = (t: LocationType) => {
+    const v = val(t);
+    return v.numberOnly !== t.numberOnly || v.childTypeCode !== t.childTypeCode || Number(v.defaultChildren || 0) !== t.defaultChildren;
+  };
+
+  return (
+    <section>
+      <h3>Sububicaciones</h3>
+      <p className="muted">
+        Al crear una ubicación de un tipo, se crean dentro sus sububicaciones: los niveles de una estantería, los cajones de una cajonera.
+        Las de «solo número» se codifican <span className="mono">-01, -02…</span> Cambiarlo recodifica las existentes.
+      </p>
+      <div className="table-wrap card">
+        <table className="types-table">
+          <thead>
+            <tr>
+              <th>Tipo</th>
+              <th>Crea dentro</th>
+              <th className="num">Cuántas por defecto</th>
+              <th>Su código dentro de otra</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {types.filter((t) => t.code !== 'ZONA').map((t) => {
+              const v = val(t);
+              return (
+                <tr key={t.code}>
+                  <td>{t.name}</td>
+                  <td>
+                    <select value={v.childTypeCode ?? ''} onChange={(e) => set(t, { childTypeCode: e.target.value || null })} aria-label={`Sububicación de ${t.name}`}>
+                      <option value="">— Nada —</option>
+                      {types.filter((c) => c.code !== t.code && c.code !== 'ZONA').map((c) => (
+                        <option key={c.code} value={c.code}>{c.name}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="num">
+                    <input
+                      className="input-narrow"
+                      value={v.childTypeCode ? v.defaultChildren : ''}
+                      disabled={!v.childTypeCode}
+                      onChange={(e) => set(t, { defaultChildren: e.target.value.replace(/\D/g, '').slice(0, 2) })}
+                      inputMode="numeric"
+                      aria-label={`Cuántas por defecto en ${t.name}`}
+                    />
+                  </td>
+                  <td>
+                    <label className="check">
+                      <input type="checkbox" checked={v.numberOnly} onChange={(e) => set(t, { numberOnly: e.target.checked })} />{' '}
+                      <span className="mono">{v.numberOnly ? '-01' : `${t.codePrefix}01`}</span>
+                    </label>
+                  </td>
+                  <td>
+                    {changed(t) && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={Number(v.defaultChildren || 0) > 50}
+                        onClick={() => {
+                          if (v.numberOnly !== t.numberOnly && t.locationCount > 0 &&
+                              !window.confirm(`Se recodificarán las ${t.locationCount} ubicaciones de tipo «${t.name}» y las que tengan dentro. ¿Seguir?`)) return;
+                          props.onSave(t.code, { numberOnly: v.numberOnly, childTypeCode: v.childTypeCode, defaultChildren: Number(v.defaultChildren || 0) }, t.name);
+                          setDraft((d) => { const n = { ...d }; delete n[t.code]; return n; });
+                        }}
+                      >
+                        Guardar
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
