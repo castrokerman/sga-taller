@@ -184,7 +184,7 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
       </div>
 
       {panel === 'location' && (
-        <LocationForm parent={loc} siblings={children} onCancel={() => setPanel('none')} onDone={(l) => done(`Ubicación creada: ${l.code}`)} />
+        <LocationForm parent={loc} siblings={children} onCancel={() => setPanel('none')} onDone={(l) => done(`Ubicación creada: ${l.code}${l.childCodes?.length ? `, con ${l.childCodes.length} dentro (${l.childCodes[0]}${l.childCodes.length > 1 ? ` … ${l.childCodes[l.childCodes.length - 1]}` : ''})` : ''}`)} />
       )}
       {panel === 'container' && loc && (
         <ContainerForm
@@ -308,7 +308,7 @@ const USUAL_CHILD: Record<string, string> = {
   ZONA: 'PASILLO', AREA: 'ESTANTERIA', PASILLO: 'ESTANTERIA', ESTANTERIA: 'NIVEL', ARMARIO: 'NIVEL', NIVEL: 'POSICION', CAJONERA: 'CAJON',
 };
 
-function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSummary[]; onCancel: () => void; onDone: (l: LocationSummary) => void }) {
+function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSummary[]; onCancel: () => void; onDone: (l: LocationSummary & { childCodes?: string[] }) => void }) {
   const [types, setTypes] = useState<LocationType[]>([]);
   const [code, setCode] = useState('');
   const [seq, setSeq] = useState('');
@@ -340,7 +340,18 @@ function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSumm
     if (!parent || !typeCode) return;
     api.nextLocationCode(parent.id, typeCode).then((r) => setSeq(String(r.seq))).catch(() => undefined);
   }, [parent, typeCode]);
-  const typePrefix = types.find((t) => t.code === typeCode)?.codePrefix ?? '';
+  const typePrefix = types.find((t) => t.code === typeCode)?.segmentPrefix ?? '';
+
+  // Sububicaciones que se crean a la vez: niveles de una estantería, cajones de una cajonera…
+  const selected = types.find((t) => t.code === typeCode);
+  const childType = selected?.childTypeCode ? types.find((t) => t.code === selected.childTypeCode) : undefined;
+  const [children, setChildren] = useState('');
+  useEffect(() => {
+    setChildren(selected?.childTypeCode ? String(selected.defaultChildren) : '');
+  }, [selected?.code, selected?.childTypeCode, selected?.defaultChildren]);
+  const childCount = Number(children || '0');
+  const ownCode = parent ? `${parent.code}-${typePrefix}${padSeq(seq)}` : code.trim().toUpperCase();
+  const childCode = (i: number) => `${ownCode}-${childType?.segmentPrefix ?? ''}${String(i).padStart(2, '0')}`;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -350,6 +361,7 @@ function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSumm
       const r = await api.createLocation({
         ...(parent ? { seq: Number(seq) } : { segment: code.trim() }), name, typeCode, parentId: parent?.id,
         maxCapacity: capacity ? Number(capacity) : undefined,
+        children: childType && childCount > 0 ? childCount : undefined,
       });
       props.onDone(r.location);
     } catch (err) {
@@ -368,7 +380,7 @@ function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSumm
           <select value={typeCode} onChange={(e) => setTypeCode(e.target.value)} required autoFocus>
             {types.map((t) => (
               <option key={t.code} value={t.code}>
-                {t.name} ({t.codePrefix})
+                {t.name} ({t.numberOnly ? '-01' : t.codePrefix})
               </option>
             ))}
           </select>
@@ -395,19 +407,39 @@ function LocationForm(props: { parent?: LocationSummary; siblings?: LocationSumm
           <input value={capacity} onChange={(e) => setCapacity(e.target.value.replace(/\D/g, ''))} inputMode="numeric" onFocus={(e) => e.target.select()} />
           <small className="muted">Número máximo de contenedores. Si se supera, el sistema avisa.</small>
         </label>
+        {childType && (
+          <label className="field">
+            <span>{plural(childType.name)} que se crean dentro</span>
+            <input
+              value={children}
+              onChange={(e) => setChildren(e.target.value.replace(/\D/g, '').slice(0, 2))}
+              inputMode="numeric"
+              onFocus={(e) => e.target.select()}
+            />
+            <small className="muted">
+              {childCount > 0
+                ? `Se crearán ${childCount === 1 ? childCode(1) : `${childCode(1)} … ${childCode(childCount)}`} («${childType.name} 1»${childCount > 1 ? `, «${childType.name} 2»…` : ''}). Pon 0 para no crear ninguno.`
+                : `No se creará ningún ${childType.name.toLowerCase()}; los puedes añadir luego.`}
+            </small>
+          </label>
+        )}
       </div>
       {error && <p className="alert alert-error">{error}</p>}
       <div className="actions">
         <button type="button" className="btn" onClick={props.onCancel}>
           Cancelar
         </button>
-        <button className="btn btn-primary" disabled={busy || !typeCode || (parent ? !seq : !code)}>
+        <button className="btn btn-primary" disabled={busy || !typeCode || (parent ? !seq : !code) || childCount > 50}>
           Crear ubicación
         </button>
       </div>
     </form>
   );
 }
+
+/** Plural sencillo para nombres de tipo: Nivel → Niveles, Cajón → Cajones, Balda → Baldas. */
+const plural = (name: string) =>
+  /[aeiouáéó]$/i.test(name) ? `${name}s` : /ón$/.test(name) ? `${name.slice(0, -2)}ones` : `${name}es`;
 
 function EditLocationForm(props: { location: LocationSummary; canDeactivate: boolean; canDelete: boolean; onCancel: () => void; onDone: (text: string) => void; onGone: () => void }) {
   const { location } = props;
@@ -419,7 +451,7 @@ function EditLocationForm(props: { location: LocationSummary; canDeactivate: boo
   useEffect(() => {
     api.locationTypes().then((r) => setTypes(r.types.filter((t) => t.active || t.code === location.typeCode))).catch(() => undefined);
   }, [location.typeCode]);
-  const typePrefix = types.find((t) => t.code === typeCode)?.codePrefix ?? location.typePrefix;
+  const typePrefix = types.find((t) => t.code === typeCode)?.segmentPrefix ?? location.typePrefix;
   const [name, setName] = useState(location.name);
   const [capacity, setCapacity] = useState(location.maxCapacity?.toString() ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -505,7 +537,7 @@ function EditLocationForm(props: { location: LocationSummary; canDeactivate: boo
             <select value={typeCode} onChange={(e) => setTypeCode(e.target.value)}>
               {types.map((t) => (
                 <option key={t.code} value={t.code}>
-                  {t.name} ({t.codePrefix})
+                  {t.name} ({t.numberOnly ? '-01' : t.codePrefix})
                 </option>
               ))}
             </select>
