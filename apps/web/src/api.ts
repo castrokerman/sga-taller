@@ -457,12 +457,12 @@ export interface AppNotification {
   createdAt: string;
   readAt: string | null;
   /** De un comentario o de una recepción pendiente de identificar. */
-  kind: 'note' | 'inbound' | 'departure';
+  kind: 'note' | 'inbound' | 'departure' | 'purchase';
   noteId: string | null;
   /** El comentario es una respuesta a otro. */
   isReply?: boolean;
   body: string;
-  entityType: EntityType | 'inbound' | 'departure';
+  entityType: EntityType | 'inbound' | 'departure' | 'purchase';
   inboundStatus: InboundStatus | null;
   /** Una recepción que me toca identificar y sigue pendiente. */
   actionNeeded: boolean | null;
@@ -584,7 +584,63 @@ export interface ScanHit { kind: 'container' | 'location' | 'equipment' | 'mater
 export type LabelFormat = '4x6' | 'a4-24';
 export interface LabelRef { kind: 'location' | 'container' | 'material'; id: string }
 
+// ---- Solicitudes de compra (Fase 4) -----------------------------------------
+export type PurchaseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ORDERED' | 'RECEIVED' | 'CANCELLED';
+export type PurchaseArea = 'TALLER' | 'LABORATORIO' | 'OTRO';
+export interface Purchase {
+  id: string;
+  code: string;
+  status: PurchaseStatus;
+  area: PurchaseArea;
+  materialId: string | null;
+  materialRef: string | null;
+  description: string;
+  quantity: number;
+  unit: string;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  neededBy: string | null;
+  suggestedSupplier: string | null;
+  reference: string | null;
+  estimatedPrice: number | null;
+  reason: string | null;
+  requestedById: string;
+  requestedBy: string;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  orderedBy: string | null;
+  orderedAt: string | null;
+  supplier: string | null;
+  orderRef: string | null;
+  expectedDate: string | null;
+  preReceiptId: string | null;
+  preReceiptCode: string | null;
+  inboundId: string | null;
+  receivedAt: string | null;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  late: boolean;
+}
+export interface PurchaseInput {
+  area: PurchaseArea; materialId?: string | null; description: string; quantity: number; unit?: string; projectId?: string | null;
+  neededBy?: string | null; suggestedSupplier?: string; reference?: string; estimatedPrice?: number | null; reason?: string;
+}
+
 export const api = {
+  purchases: (scope: 'mine' | 'all' = 'mine') =>
+    request<{ items: Purchase[]; canSeeAll: boolean; canManage: boolean; canRequest: boolean }>('GET', `/api/purchases?scope=${scope}`),
+  purchasesCount: () => request<{ toProcess: number | null; mineOpen: number }>('GET', '/api/purchases/count'),
+  purchase: (id: string) => request<{ item: Purchase; canManage: boolean; canCancel: boolean }>('GET', `/api/purchases/${id}`),
+  createPurchase: (data: PurchaseInput) => request<{ item: Purchase }>('POST', '/api/purchases', data),
+  decidePurchase: (id: string, approve: boolean, note?: string) =>
+    request<{ item: Purchase }>('POST', `/api/purchases/${id}/decide`, { approve, ...(note ? { note } : {}) }),
+  orderPurchase: (id: string, data: { supplier: string; orderRef?: string; expectedDate?: string | null; note?: string }) =>
+    request<{ item: Purchase }>('POST', `/api/purchases/${id}/order`, data),
+  cancelPurchase: (id: string, reason?: string) => request<{ item: Purchase }>('POST', `/api/purchases/${id}/cancel`, reason ? { reason } : {}),
   me: () => request<{ user: User }>('GET', '/api/auth/me'),
   login: (username: string, password: string) =>
     request<{ user: User }>('POST', '/api/auth/login', { username, password }),
@@ -803,6 +859,7 @@ export const ROLE_NAMES: Record<string, string> = {
   RESP_PROYECTO: 'Responsable de proyecto',
   USUARIO: 'Usuario estándar',
   CONSULTA: 'Usuario de consulta',
+  RESP_COMPRA: 'Responsable de compra',
 };
 
 export const roleName = (code: string) => ROLE_NAMES[code] ?? code;

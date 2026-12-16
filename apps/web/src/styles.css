@@ -740,3 +740,10 @@ h2 .loan-chip-wrap { flex-direction: row; align-items: center; gap: 0.5rem; vert
 .doc-photo { display: inline-flex; gap: 0.5rem; align-items: center; margin-top: 0.35rem; }
 .doc-thumb { width: 26px; height: 26px; border-radius: 4px; object-fit: cover; vertical-align: middle; }
 .mode-card.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ---- Solicitudes de compra ---- */
+.badge-info { background: var(--info-bg); color: var(--accent); }
+.timeline { list-style: none; margin: 0 0 1.5rem; padding: 0 0 0 1rem; border-left: 3px solid var(--line); }
+.timeline li { position: relative; padding: 0.35rem 0 0.35rem 0.6rem; }
+.timeline li::before { content: ''; position: absolute; left: -1.45rem; top: 0.8rem; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
+.filters-row .segbar + .segbar { margin-left: 0.6rem; }

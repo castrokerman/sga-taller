@@ -176,7 +176,7 @@ describe('migraciones', () => {
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'`,
     );
-    expect(tables.rowCount).toBe(45);
+    expect(tables.rowCount).toBe(46); // + purchase_request (Fase 4)
     const names = tables.rows.map((r) => r.table_name);
     for (const t of [
       'material', 'material_lot', 'storage_location', 'container', 'stock_balance', 'stock_allocation',
@@ -196,9 +196,9 @@ describe('migraciones', () => {
 });
 
 describe('datos de sistema', () => {
-  it('existen los cinco roles iniciales', async () => {
+  it('existen los cinco roles iniciales y el de compras (Fase 4)', async () => {
     const r = await pool.query(`SELECT code FROM role ORDER BY code`);
-    expect(r.rows.map((x) => x.code)).toEqual(['ADMIN_TECNICO', 'CONSULTA', 'RESP_ALMACEN', 'RESP_PROYECTO', 'USUARIO']);
+    expect(r.rows.map((x) => x.code)).toEqual(['ADMIN_TECNICO', 'CONSULTA', 'RESP_ALMACEN', 'RESP_COMPRA', 'RESP_PROYECTO', 'USUARIO']);
   });
 
   it('el usuario de consulta solo tiene permisos de lectura', async () => {
