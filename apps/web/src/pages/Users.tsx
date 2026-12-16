@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, formatDateTime, roleName, type AdminUser, type Role, type User } from '../api';
+import { api, ApiError, formatDateTime, roleName, type AdminUser, type AppModule, type Role, type User } from '../api';
 import { Highlight, useListControls, type ListConfig } from '../components/ListControls';
 
 const userStatus = (u: AdminUser) =>
@@ -40,7 +40,75 @@ function usersConfig(roles: Role[]): ListConfig<AdminUser> {
 
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Ha ocurrido un error inesperado');
 
-export function UsersPage({ me, back }: { me: User; back: () => void }) {
+/** Activar y desactivar módulos: solo el administrador técnico. */
+function ModulesPanel({ onChanged }: { onChanged: () => void }) {
+  const [modules, setModules] = useState<AppModule[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setModules((await api.modules()).modules);
+    } catch (e) {
+      setError(message(e));
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggle = async (m: AppModule) => {
+    const lines = m.enabled
+      ? [
+          `¿Bloquear ${m.name}?`,
+          '',
+          'Mientras esté bloqueado nadie podrá pedir, aprobar ni pedir al proveedor, y el rol «Responsable de compra» deja de contar y no se puede asignar.',
+          m.roleHolders.length ? `Afecta a: ${m.roleHolders.join(', ')}.` : '',
+          m.open ? `Hay ${m.open} solicitudes abiertas: quedan en espera, no se borran.` : '',
+          'No se borra nada: al desbloquearlo todo vuelve a estar como ahora.',
+        ]
+      : [`¿Desbloquear ${m.name}?`, '', 'Vuelven las solicitudes de compra y el rol «Responsable de compra» de quien ya lo tenía.'];
+    if (!window.confirm(lines.filter((l, i) => l || i === 1).join('\n'))) return;
+    setBusy(m.key);
+    try {
+      await api.setModule(m.key, !m.enabled);
+      setError(null);
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="card modules-panel">
+      <h3>Módulos</h3>
+      <p className="muted small">Solo el administrador técnico puede bloquearlos. Bloquear no borra datos ni quita roles.</p>
+      {error && <p className="alert alert-error">{error}</p>}
+      {!modules && !error && <p className="muted">Cargando…</p>}
+      {modules?.map((m) => (
+        <div key={m.key} className={`module-row ${m.enabled ? '' : 'module-off'}`}>
+          <div>
+            <strong>{m.enabled ? '🔓' : '🔒'} {m.name}</strong>{' '}
+            <span className={`badge ${m.enabled ? 'badge-ok' : 'badge-warn'}`}>{m.enabled ? 'Activo' : 'Bloqueado'}</span>
+            <div className="muted small">{m.description}</div>
+            <div className="muted small">
+              {m.roleHolders.length ? `Con el rol: ${m.roleHolders.join(', ')}` : 'Nadie tiene el rol todavía'}
+              {m.open ? ` · ${m.open} solicitudes abiertas` : ''}
+            </div>
+          </div>
+          <button className={`btn ${m.enabled ? 'btn-delete' : 'btn-primary'}`} onClick={() => toggle(m)} disabled={busy === m.key}>
+            {busy === m.key ? 'Guardando…' : m.enabled ? 'Bloquear' : 'Desbloquear'}
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export function UsersPage({ me, back, onModulesChanged }: { me: User; back: () => void; onModulesChanged?: () => void }) {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -111,6 +179,10 @@ export function UsersPage({ me, back }: { me: User; back: () => void }) {
           Nuevo usuario
         </button>
       </div>
+
+      {me.permissions.includes('admin.parameters.manage') && (
+        <ModulesPanel onChanged={() => { onModulesChanged?.(); void load(); }} />
+      )}
 
       {notice && <p className="alert alert-ok">{notice}</p>}
       {error && <p className="alert alert-error">{error}</p>}

@@ -292,20 +292,23 @@ function useOperation(onDone: (r: OpResult) => void) {
   const [key, setKey] = useState(newOperationKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const run = async (fn: (key: string) => Promise<OpResult>) => {
     setBusy(true);
     setError(null);
+    setErrorCode(null);
     try {
       onDone(await fn(key));
     } catch (e) {
       setError(errorMessage(e));
+      setErrorCode(e instanceof ApiError ? e.code : null);
       // Un error de negocio no se ha registrado: la siguiente vez es otra operación.
       if (e instanceof ApiError && e.status !== 0) setKey(newOperationKey());
     } finally {
       setBusy(false);
     }
   };
-  return { busy, error, setError, run };
+  return { busy, error, errorCode, setError, run };
 }
 
 export const parseNumber = (s: string) => {
@@ -355,7 +358,7 @@ function WithdrawForm(props: { user: User; lines: StockLine[]; initial: StockLin
   const [qty, setQty] = useState('1');
   const [reason, setReason] = useState('');
   const [exhausted, setExhausted] = useState(false);
-  const { busy, error, run } = useOperation(props.onDone);
+  const { busy, error, errorCode, run } = useOperation(props.onDone);
   const untracked = line.quantityTracking === 'NOT_TRACKED';
   const n = parseNumber(qty);
 
@@ -418,7 +421,7 @@ function WithdrawForm(props: { user: User; lines: StockLine[]; initial: StockLin
       <Trace user={props.user}>
         {untracked ? `, ${line.description}` : n ? `, ${formatQty(n, line.unitCode)}` : ''} de {line.placeCode}
       </Trace>
-      {error && <p className="alert alert-error">{error}</p>}
+      <OpError error={error} code={errorCode} line={line} quantity={untracked ? undefined : n} />
       <div className="actions">
         <button type="button" className="btn" onClick={props.onCancel}>
           Cancelar
@@ -681,7 +684,7 @@ function TransferForm(props: { line: StockLine; onCancel: () => void; onDone: (r
   const { line } = props;
   const [dest, setDest] = useState<{ ref: PlaceRef; code: string } | null>(null);
   const [qty, setQty] = useState(line.quantity !== null ? showNumber(line.quantity) : '');
-  const { busy, error, run } = useOperation(props.onDone);
+  const { busy, error, errorCode, run } = useOperation(props.onDone);
   const untracked = line.quantityTracking === 'NOT_TRACKED';
   const n = parseNumber(qty);
 
@@ -717,7 +720,7 @@ function TransferForm(props: { line: StockLine; onCancel: () => void; onDone: (r
           <QtyStepper value={qty} onChange={setQty} decimals={line.decimals} unit={line.unitCode} />
         </>
       )}
-      {error && <p className="alert alert-error">{error}</p>}
+      <OpError error={error} code={errorCode} line={line} quantity={untracked ? undefined : n} />
       <div className="actions">
         <button type="button" className="btn" onClick={() => setDest(null)} disabled={busy}>
           Otro destino
@@ -805,7 +808,7 @@ function LendForm(props: { user: User; line: StockLine; onCancel: () => void; on
   const [users, setUsers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [projects, setProjects] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [project, setProject] = useState('');
-  const { busy, error, run } = useOperation(props.onDone);
+  const { busy, error, errorCode, run } = useOperation(props.onDone);
   const n = parseNumber(qty);
   useEffect(() => {
     api.projects().then((r) => setProjects(r.projects.filter((p) => p.status === 'ACTIVE'))).catch(() => undefined);
@@ -871,7 +874,7 @@ function LendForm(props: { user: User; line: StockLine; onCancel: () => void; on
         </span>
         <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} />
       </label>
-      {error && <p className="alert alert-error">{error}</p>}
+      <OpError error={error} code={errorCode} line={line} quantity={n} />
       <div className="actions">
         <button type="button" className="btn" onClick={props.onCancel}>
           Cancelar
@@ -901,6 +904,82 @@ export function UnitLabels({ units }: { units: UnitRef[] }) {
           onClose={() => setOpen(false)}
         />
       )}
+    </div>
+  );
+}
+
+// ---- Lo reservado: pedir autorización -------------------------------------------
+
+const RESERVED = ['MATERIAL_RESERVADO', 'MATERIAL_RESTRINGIDO'];
+
+/** Error de una operación. Si es por material reservado, ofrece pedir autorización. */
+function OpError(props: { error: string | null; code: string | null; line: StockLine; quantity?: number }) {
+  if (!props.error) return null;
+  return (
+    <div className="alert alert-error">
+      <p className="nomargin">{props.error}</p>
+      {props.code && RESERVED.includes(props.code) && <AskAuthorization line={props.line} quantity={props.quantity} />}
+    </div>
+  );
+}
+
+export function AskAuthorization(props: { line: StockLine; quantity?: number }) {
+  const { line } = props;
+  const untracked = line.quantityTracking === 'NOT_TRACKED';
+  const [open, setOpen] = useState(false);
+  const [qty, setQty] = useState(props.quantity !== undefined ? showNumber(props.quantity) : '1');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<{ id: string; code: string; warning: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (sent) {
+    return (
+      <p className="nomargin auth-sent">
+        Solicitud <a href={`#/autorizacion/${sent.id}`}>{sent.code}</a> enviada a quien puede autorizarlo. Te llegará el aviso cuando decida.
+        {sent.warning && <> {sent.warning}</>}
+      </p>
+    );
+  }
+  if (!open) {
+    return (
+      <button type="button" className="btn btn-small auth-ask" onClick={() => setOpen(true)}>
+        🔓 Pedir autorización
+      </button>
+    );
+  }
+  const n = parseNumber(qty);
+  const send = async () => {
+    if (!reason.trim()) return setError('Indica para qué lo necesitas');
+    if (!untracked && !n) return setError('Indica cuánto necesitas');
+    setBusy(true);
+    setError(null);
+    try {
+      setSent(await api.requestAuthorization({ balanceId: line.id, quantity: untracked ? undefined : n, reason: reason.trim() }));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="auth-box">
+      <strong>Pedir autorización</strong>
+      {!untracked && (
+        <>
+          <span className="field-l">Cuánto necesitas</span>
+          <QtyStepper value={qty} onChange={setQty} decimals={line.decimals} unit={line.unitCode} />
+        </>
+      )}
+      <label className="field" style={{ marginTop: '0.6rem' }}>
+        <span>Para qué</span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Montaje del útil, reparación…" autoFocus />
+      </label>
+      {error && <p className="nomargin">{error}</p>}
+      <div className="actions">
+        <button type="button" className="btn" onClick={() => setOpen(false)} disabled={busy}>Volver</button>
+        <button type="button" className="btn btn-primary" onClick={() => void send()} disabled={busy}>{busy ? 'Enviando…' : 'Enviar solicitud'}</button>
+      </div>
     </div>
   );
 }

@@ -73,6 +73,16 @@ export interface AuditEntry {
   after: unknown;
 }
 
+/** Módulo que el administrador técnico puede activar o desactivar. */
+export interface AppModule {
+  key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  roleHolders: string[];
+  open: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -457,12 +467,12 @@ export interface AppNotification {
   createdAt: string;
   readAt: string | null;
   /** De un comentario o de una recepción pendiente de identificar. */
-  kind: 'note' | 'inbound' | 'departure';
+  kind: 'note' | 'inbound' | 'departure' | 'purchase' | 'authorization';
   noteId: string | null;
   /** El comentario es una respuesta a otro. */
   isReply?: boolean;
   body: string;
-  entityType: EntityType | 'inbound' | 'departure';
+  entityType: EntityType | 'inbound' | 'departure' | 'purchase' | 'authorization';
   inboundStatus: InboundStatus | null;
   /** Una recepción que me toca identificar y sigue pendiente. */
   actionNeeded: boolean | null;
@@ -584,7 +594,108 @@ export interface ScanHit { kind: 'container' | 'location' | 'equipment' | 'mater
 export type LabelFormat = '4x6' | 'a4-24';
 export interface LabelRef { kind: 'location' | 'container' | 'material'; id: string }
 
+// ---- Solicitudes de compra (Fase 4) -----------------------------------------
+export type PurchaseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ORDERED' | 'RECEIVED' | 'CANCELLED';
+export type PurchaseArea = 'TALLER' | 'LABORATORIO' | 'OTRO';
+export interface Purchase {
+  id: string;
+  code: string;
+  status: PurchaseStatus;
+  area: PurchaseArea;
+  materialId: string | null;
+  materialRef: string | null;
+  description: string;
+  quantity: number;
+  unit: string;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  neededBy: string | null;
+  suggestedSupplier: string | null;
+  reference: string | null;
+  estimatedPrice: number | null;
+  reason: string | null;
+  requestedById: string;
+  requestedBy: string;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  orderedBy: string | null;
+  orderedAt: string | null;
+  supplier: string | null;
+  orderRef: string | null;
+  expectedDate: string | null;
+  preReceiptId: string | null;
+  preReceiptCode: string | null;
+  inboundId: string | null;
+  receivedAt: string | null;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  late: boolean;
+}
+export interface PurchaseInput {
+  area: PurchaseArea; materialId?: string | null; description: string; quantity: number; unit?: string; projectId?: string | null;
+  neededBy?: string | null; suggestedSupplier?: string; reference?: string; estimatedPrice?: number | null; reason?: string;
+}
+
+// ---- Autorizaciones para usar lo reservado (Fase 4) --------------------------
+export type AuthorizationStatus = 'PENDING' | 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED' | 'FULFILLED' | 'CANCELLED' | 'EXPIRED';
+export interface Authorization {
+  id: string;
+  code: string;
+  status: AuthorizationStatus;
+  materialId: string;
+  internalRef: string;
+  description: string;
+  unitCode: string;
+  quantityTracking: Tracking;
+  lotCode: string | null;
+  containerId: string | null;
+  locationId: string | null;
+  placeCode: string;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  responsibleUserId: string | null;
+  responsibleName: string | null;
+  byContainer: boolean;
+  quantityRequested: number;
+  quantityAuthorized: number | null;
+  quantityUsed: number;
+  reason: string;
+  requesterId: string;
+  requester: string;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionComment: string | null;
+  expiresAt: string | null;
+  closedAt: string | null;
+  cancelledBy: string | null;
+}
+
 export const api = {
+  authorizations: (scope: 'mine' | 'todo' | 'all') =>
+    request<{ items: Authorization[]; toDecide: number; canSeeAll: boolean }>('GET', `/api/authorizations?scope=${scope}`),
+  authorizationsCount: () => request<{ toDecide: number; mineReady: number }>('GET', '/api/authorizations/count'),
+  authorization: (id: string) => request<{ item: Authorization; canDecide: boolean; canCancel: boolean }>('GET', `/api/authorizations/${id}`),
+  requestAuthorization: (data: { balanceId: string; quantity?: number; reason: string }) =>
+    request<{ id: string; code: string; warning: string | null }>('POST', '/api/authorizations', data),
+  decideAuthorization: (id: string, data: { approve: boolean; quantity?: number; comment?: string }) =>
+    request<{ item: Authorization }>('POST', `/api/authorizations/${id}/decide`, data),
+  cancelAuthorization: (id: string) => request<{ item: Authorization }>('POST', `/api/authorizations/${id}/cancel`),
+  purchases: (scope: 'mine' | 'all' = 'mine') =>
+    request<{ items: Purchase[]; canSeeAll: boolean; canManage: boolean; canRequest: boolean }>('GET', `/api/purchases?scope=${scope}`),
+  purchasesCount: () => request<{ toProcess: number | null; mineOpen: number }>('GET', '/api/purchases/count'),
+  purchase: (id: string) => request<{ item: Purchase; canManage: boolean; canCancel: boolean }>('GET', `/api/purchases/${id}`),
+  createPurchase: (data: PurchaseInput) => request<{ item: Purchase }>('POST', '/api/purchases', data),
+  decidePurchase: (id: string, approve: boolean, note?: string) =>
+    request<{ item: Purchase }>('POST', `/api/purchases/${id}/decide`, { approve, ...(note ? { note } : {}) }),
+  orderPurchase: (id: string, data: { supplier: string; orderRef?: string; expectedDate?: string | null; note?: string }) =>
+    request<{ item: Purchase }>('POST', `/api/purchases/${id}/order`, data),
+  cancelPurchase: (id: string, reason?: string) => request<{ item: Purchase }>('POST', `/api/purchases/${id}/cancel`, reason ? { reason } : {}),
   me: () => request<{ user: User }>('GET', '/api/auth/me'),
   login: (username: string, password: string) =>
     request<{ user: User }>('POST', '/api/auth/login', { username, password }),
@@ -592,7 +703,9 @@ export const api = {
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('POST', '/api/auth/change-password', { currentPassword, newPassword }),
 
-  roles: () => request<{ roles: Role[] }>('GET', '/api/admin/roles'),
+  roles: () => request<{ roles: Role[]; disabledRoles?: string[] }>('GET', '/api/admin/roles'),
+  modules: () => request<{ modules: AppModule[] }>('GET', '/api/admin/modules'),
+  setModule: (key: string, enabled: boolean) => request<{ key: string; enabled: boolean }>('PUT', `/api/admin/modules/${key}`, { enabled }),
   users: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   createUser: (data: { username: string; fullName: string; password: string; roles: string[] }) =>
     request<{ user: AdminUser }>('POST', '/api/admin/users', data),
@@ -803,6 +916,7 @@ export const ROLE_NAMES: Record<string, string> = {
   RESP_PROYECTO: 'Responsable de proyecto',
   USUARIO: 'Usuario estándar',
   CONSULTA: 'Usuario de consulta',
+  RESP_COMPRA: 'Responsable de compra',
 };
 
 export const roleName = (code: string) => ROLE_NAMES[code] ?? code;

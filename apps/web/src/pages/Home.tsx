@@ -33,6 +33,8 @@ const GROUPS: Group[] = [
       { icon: '🔀', title: 'Mover contenedor', text: 'A otro sitio del taller', path: 'mover', permission: 'container.move' },
       { icon: '📬', title: 'Recepciones', text: 'Lo que falta por identificar', path: 'recepciones' },
       { icon: '🚚', title: 'Pre-recepciones', text: 'Avisar de lo que esperas que llegue', path: 'prerecepciones' },
+      { icon: '🛒', title: 'Solicitud de compra', text: 'Pedir que se compre algo', path: 'compras', permission: 'purchase.request' },
+      { icon: '🔓', title: 'Autorizaciones', text: 'Usar lo reservado para otros', path: 'autorizaciones', permission: 'stock.read' },
       { icon: '🔎', title: 'Buscador', text: 'Dónde está cada cosa', path: 'buscar', permission: 'location.read' },
     ],
   },
@@ -69,9 +71,15 @@ const GROUPS: Group[] = [
 export function HomePage({ user }: { user: User }) {
   const can = (permission?: string) => !permission || user.permissions.includes(permission);
   const [pending, setPending] = useState<{ mine: number; received: number; total: number | null } | null>(null);
+  const [purchases, setPurchases] = useState<{ toProcess: number | null; mineOpen: number } | null>(null);
+  const [auths, setAuths] = useState<{ toDecide: number; mineReady: number } | null>(null);
   useEffect(() => {
     api.inboundCount().then(setPending).catch(() => undefined);
+    api.purchasesCount().then(setPurchases).catch(() => undefined);
+    api.authorizationsCount().then(setAuths).catch(() => undefined);
   }, []);
+  // Compras ve lo que tiene por tramitar; los demás, sus solicitudes en curso.
+  const purchaseCount = purchases ? (purchases.toProcess ?? purchases.mineOpen) : 0;
 
   // En la tarjeta de Recepciones: todas las pendientes para quien las gestiona; las suyas para los demás.
   const pendingCount = pending ? (pending.total ?? pending.mine + pending.received) : 0;
@@ -97,6 +105,15 @@ export function HomePage({ user }: { user: User }) {
         </a>
       )}
 
+      {auths && auths.toDecide > 0 && (
+        <a className="alert alert-warn todo-banner" href="#/autorizaciones">
+          <span>
+            Tienes <strong>{auths.toDecide === 1 ? 'una solicitud' : `${auths.toDecide} solicitudes`}</strong> para usar material reservado esperando tu decisión.
+          </span>
+          <span className="btn btn-primary">Decidir</span>
+        </a>
+      )}
+
       {groups.map((g) => (
         <section key={g.title} className="home-group">
           <h3>
@@ -109,13 +126,17 @@ export function HomePage({ user }: { user: User }) {
                   <span className="tile-icon" aria-hidden="true">{t.icon}</span>
                   {t.title}
                   {t.path === 'recepciones' && pendingCount > 0 && <b className="tile-count">{pendingCount}</b>}
+                  {t.path === 'compras' && purchaseCount > 0 && <b className="tile-count">{purchaseCount}</b>}
+                  {t.path === 'autorizaciones' && auths && auths.toDecide > 0 && <b className="tile-count">{auths.toDecide}</b>}
                 </strong>
                 {t.text !== '' && <span>
                   {t.path === 'prestamos' && !can('loan.read_all')
                     ? 'Lo que tienes prestado'
                     : t.path === 'proyectos' && !can('project.manage')
                       ? 'Los proyectos en los que estás'
-                      : t.text}
+                      : t.path === 'compras' && can('purchase.manage')
+                        ? 'Aprobar y tramitar lo que se pide'
+                        : t.text}
                 </span>}
               </a>
             ))}
@@ -123,7 +144,7 @@ export function HomePage({ user }: { user: User }) {
         </section>
       ))}
 
-      <p className="home-soon">Próximamente: Mapa del taller · Autorizaciones (fase 4) · Documentación (fase 5)</p>
+      <p className="home-soon">Próximamente: Mapa del taller · Documentación y avisos por correo (fase 5)</p>
     </>
   );
 }

@@ -12,7 +12,7 @@ documentación técnica y calibración de equipos.
 | 1 | Cimientos: base de datos, login, roles, auditoría, backup | Completada y arrancada con Docker en Windows |
 | 2 | Almacén físico: ubicaciones, contenedores, QR, escáner | Completada, pendiente de probar con móviles reales |
 | 3 | Inventario: materiales, entradas, retiradas, recuentos, préstamos. Piloto en el taller | Completada, pendiente del piloto |
-| 4 | Proyectos y autorizaciones | Pendiente |
+| 4 | Proyectos y autorizaciones: solicitudes de compra y autorizaciones para usar lo reservado | Completada ([instrucciones](docs/fase-4-instrucciones.md)) |
 | 5 | Documentación, metrología y avisos por correo electrónico (los avisos dentro de la app ya funcionan) | Pendiente |
 | 6 | Cierre y migración a servidor online | Pendiente |
 | — | Mapa del taller con zonas pulsables | Más adelante, cuando esté el plano |
