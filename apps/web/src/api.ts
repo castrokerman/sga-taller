@@ -73,6 +73,16 @@ export interface AuditEntry {
   after: unknown;
 }
 
+/** Módulo que el administrador técnico puede activar o desactivar. */
+export interface AppModule {
+  key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  roleHolders: string[];
+  open: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -693,7 +703,9 @@ export const api = {
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('POST', '/api/auth/change-password', { currentPassword, newPassword }),
 
-  roles: () => request<{ roles: Role[] }>('GET', '/api/admin/roles'),
+  roles: () => request<{ roles: Role[]; disabledRoles?: string[] }>('GET', '/api/admin/roles'),
+  modules: () => request<{ modules: AppModule[] }>('GET', '/api/admin/modules'),
+  setModule: (key: string, enabled: boolean) => request<{ key: string; enabled: boolean }>('PUT', `/api/admin/modules/${key}`, { enabled }),
   users: () => request<{ users: AdminUser[] }>('GET', '/api/admin/users'),
   createUser: (data: { username: string; fullName: string; password: string; roles: string[] }) =>
     request<{ user: AdminUser }>('POST', '/api/admin/users', data),

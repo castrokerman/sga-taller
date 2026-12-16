@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type pg from 'pg';
+import { disabledModules, stripDisabled } from '../modules.js';
 
 export interface SessionUser {
   id: string;
@@ -61,13 +62,16 @@ export async function findSessionUser(db: pg.Pool, token: string): Promise<Sessi
     [row.session_id],
   );
 
+  // Lo de un módulo desactivado por el administrador no cuenta mientras lo esté.
+  const active = stripDisabled(await disabledModules(db), row.permissions, row.roles);
+
   return {
     id: row.id,
     username: row.username,
     fullName: row.full_name,
     mustChangePassword: row.must_change_password,
-    roles: row.roles,
-    permissions: row.permissions,
+    roles: active.roles,
+    permissions: active.permissions,
     sessionId: row.session_id,
   };
 }

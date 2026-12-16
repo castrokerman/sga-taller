@@ -78,6 +78,26 @@ solicitudes, pero no tramitarlas. Todo queda en **Auditoría**
 - [ ] Rechazar otra con un motivo y ver el aviso a quien la pidió.
 - [ ] Comprobar que el usuario de consulta no ve la tarjeta.
 
+### Bloquear y desbloquear compras (solo el administrador)
+
+En **Usuarios → Módulos**, el administrador técnico ve «Compras» con el botón
+**Bloquear** / **Desbloquear**. Nadie más ve ese panel ni puede cambiarlo.
+
+Mientras está **bloqueado**:
+
+- Desaparecen la tarjeta «Solicitud de compra» y todas las pantallas de compras.
+- El rol «Responsable de compra» deja de contar y no se ofrece al dar roles.
+- Si alguien abre un enlace viejo, ve «Compras está desactivado por el administrador».
+
+**No se borra nada**: las solicitudes, quién tiene el rol y el historial se
+conservan. Al **desbloquear**, todo vuelve a estar como antes. Cada cambio
+queda en Auditoría («modulo.desactivado», «modulo.activado»).
+
+- [ ] Como administrador, bloquear compras y comprobar que el responsable de compra y un usuario estándar ya no ven la tarjeta.
+- [ ] Comprobar que, al editar un usuario, el rol «Responsable de compra» no aparece.
+- [ ] Desbloquear y ver que vuelven las solicitudes y el rol.
+- [ ] Comprobar que un responsable de almacén no ve el panel «Módulos».
+
 ## 6. Autorizaciones: cuándo hacen falta
 
 Un contenido está **reservado** cuando:
