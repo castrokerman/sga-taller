@@ -3,7 +3,8 @@ import {
   api, errorMessage, newOperationKey, ApiError,
   type ContainerSummary, type ContainerType, type LocationDetail, type LocationSummary, type LocationType, type User,
 } from '../api';
-import { Breadcrumbs, ContainerCard, containerListConfig, LabelPanel, LocationCard, locationListConfig, ViewSwitch } from '../components/Common';
+import { Breadcrumbs, ContainerCard, containerListConfig, LabelPanel, LocationCard, locationListConfig, ViewSwitch, type WarehouseView } from '../components/Common';
+import { FrontView } from '../components/FrontView';
 import { useListControls } from '../components/ListControls';
 import { StockSection } from '../components/Stock';
 import { MoveContainersPanel } from '../components/MoveContainers';
@@ -85,14 +86,15 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
   const contList = useListControls(containers, containerListConfig(containers, 'contenedores'));
 
   // En la raíz del almacén se puede elegir entre la lista y el árbol completo.
-  const [view, setView] = useState<'lista' | 'arbol'>(() => {
+  const [view, setView] = useState<WarehouseView>(() => {
     try {
-      return window.localStorage.getItem('sga.vista-almacen') === 'arbol' ? 'arbol' : 'lista';
+      const v = window.localStorage.getItem('sga.vista-almacen');
+      return v === 'arbol' || v === 'frontal' ? v : 'lista';
     } catch {
       return 'lista';
     }
   });
-  const chooseView = (v: 'lista' | 'arbol') => {
+  const chooseView = (v: WarehouseView) => {
     setView(v);
     try {
       window.localStorage.setItem('sga.vista-almacen', v);
@@ -103,6 +105,9 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
   // Dentro de una ubicación, el árbol muestra solo lo que cuelga de ella.
   const hasInside = Boolean(loc && (loc.childCount > 0 || loc.containerCount > 0));
   const localTree = Boolean(loc && hasInside && view === 'arbol');
+  // Vista frontal: solo si el tipo de la ubicación tiene plantilla de dibujo.
+  const frontal = Boolean(loc?.frontView && view === 'frontal');
+  const hideLists = localTree || frontal;
   if (!locationId && view === 'arbol') {
     return <WarehouseTree user={user} onList={() => chooseView('lista')} />;
   }
@@ -126,7 +131,13 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
             </p>
           )}
         </div>
-        {(!loc || hasInside) && <ViewSwitch view={loc ? view : 'lista'} onChange={chooseView} />}
+        {(!loc || hasInside || loc.frontView) && (
+          <ViewSwitch
+            view={loc ? (view === 'frontal' && !loc.frontView ? 'lista' : view) : 'lista'}
+            onChange={chooseView}
+            frontal={Boolean(loc?.frontView)}
+          />
+        )}
         <button className={`btn btn-primary ${loc ? 'push-right' : ''}`} onClick={() => navigate('escaner')}>
           Escanear
         </button>
@@ -204,8 +215,9 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
       {!detail && !roots && !error && <p className="muted">Cargando…</p>}
 
       {localTree && loc && <WarehouseTree key={loc.id} user={user} rootId={loc.id} onList={() => chooseView('lista')} />}
+      {frontal && loc && <FrontView key={loc.id} locationId={loc.id} />}
 
-      {loc && !localTree && children.length > 0 && (
+      {loc && !hideLists && children.length > 0 && (
         <div className="show-bar">
           <label className="check">
             <input type="checkbox" checked={showLocs} disabled={!showConts} onChange={(e) => setPref('sga.lista-ubicaciones', e.target.checked, setShowLocs)} />
@@ -218,7 +230,7 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
         </div>
       )}
 
-      {!localTree && children.length > 0 && (showLocs || !loc) && (
+      {!hideLists && children.length > 0 && (showLocs || !loc) && (
         <section>
           <div className="section-head">
             <h3>Ubicaciones</h3>
@@ -241,7 +253,7 @@ export function WarehousePage({ user, locationId }: { user: User; locationId?: s
         </section>
       )}
 
-      {loc && !localTree && (showConts || children.length === 0) && (
+      {loc && !hideLists && (showConts || children.length === 0) && (
         <section>
           <div className="section-head">
             <h3>Contenedores</h3>

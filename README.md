@@ -16,6 +16,7 @@ documentación técnica y calibración de equipos.
 | 5 | Documentación, metrología y avisos por correo electrónico (los avisos dentro de la app ya funcionan) | Pendiente |
 | 6 | Cierre y migración a servidor online | Pendiente |
 | — | Mapa del taller con zonas pulsables | Más adelante, cuando esté el plano |
+| Rama `labo-organizador` | Funciones del Organizador de laboratorio. De momento: vista frontal de estanterías, armarios y cajoneras ([instrucciones](docs/labo-organizador-instrucciones.md)) | En curso, solo en esta rama |
 
 ### Qué se puede hacer ya
 

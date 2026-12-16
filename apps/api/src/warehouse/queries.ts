@@ -6,7 +6,7 @@ export const LOCATION_SELECT = `
   SELECT l.id, l.code, l.segment, l.seq, l.location_type_id AS "typeId", t.code_prefix AS "typePrefix", l.name, l.description, l.parent_id AS "parentId", l.qr_token AS "qrToken",
          (SELECT p.code FROM storage_location p WHERE p.id = l.parent_id) AS "parentCode",
          (SELECT ph.id FROM photo ph WHERE ph.entity_type = 'location' AND ph.entity_id = l.id ORDER BY ph.position LIMIT 1) AS "photoId",
-         t.code AS "typeCode", t.name AS "typeName", t.holds_content AS "holdsContent",
+         t.code AS "typeCode", t.name AS "typeName", t.holds_content AS "holdsContent", t.front_view AS "frontView",
          coalesce((SELECT array_agg(ct.code ORDER BY ct.name) FROM location_type_container_type x
                      JOIN container_type ct ON ct.id = x.container_type_id WHERE x.location_type_id = t.id), '{}') AS "allowedContainerTypes",
          (SELECT count(*)::int FROM stock_balance b WHERE b.location_id = l.id) AS "looseLines",

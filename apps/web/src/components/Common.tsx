@@ -232,7 +232,9 @@ export function containerListConfig(items: ContainerSummary[], storageKey: strin
 }
 
 /** Selector «Lista | Árbol» de la pantalla principal del almacén. */
-export function ViewSwitch(props: { view: 'lista' | 'arbol'; onChange: (v: 'lista' | 'arbol') => void }) {
+export type WarehouseView = 'lista' | 'arbol' | 'frontal';
+
+export function ViewSwitch(props: { view: WarehouseView; onChange: (v: WarehouseView) => void; frontal?: boolean }) {
   return (
     <div className="viewswitch push-right" role="group" aria-label="Vista">
       <button className={props.view === 'lista' ? 'on' : ''} aria-pressed={props.view === 'lista'} onClick={() => props.onChange('lista')}>
@@ -241,6 +243,11 @@ export function ViewSwitch(props: { view: 'lista' | 'arbol'; onChange: (v: 'list
       <button className={props.view === 'arbol' ? 'on' : ''} aria-pressed={props.view === 'arbol'} onClick={() => props.onChange('arbol')}>
         Árbol
       </button>
+      {props.frontal && (
+        <button className={props.view === 'frontal' ? 'on' : ''} aria-pressed={props.view === 'frontal'} onClick={() => props.onChange('frontal')}>
+          Frontal
+        </button>
+      )}
     </div>
   );
 }

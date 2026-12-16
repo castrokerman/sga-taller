@@ -138,6 +138,8 @@ export interface LocationSummary {
   typeName: string;
   /** Su tipo guarda contenido directamente (armario, cajonera…); si no, solo aloja contenedores. */
   holdsContent: boolean;
+  /** Plantilla de la vista frontal de su tipo (rama labo-organizador). */
+  frontView: FrontViewKind | null;
   /** Tipos de contenedor que admite (vacío: cualquiera). */
   allowedContainerTypes: string[];
   /** Líneas de contenido suelto directamente en ella. */
@@ -584,7 +586,73 @@ export interface ScanHit { kind: 'container' | 'location' | 'equipment' | 'mater
 export type LabelFormat = '4x6' | 'a4-24';
 export interface LabelRef { kind: 'location' | 'container' | 'material'; id: string }
 
+// ---- Vista frontal (rama labo-organizador) --------------------------------------
+export type FrontViewKind = 'RACK' | 'CABINET' | 'DRAWERS' | 'SHELF';
+export interface FrontLocation {
+  id: string;
+  code: string;
+  name: string;
+  typeCode: string;
+  typeName: string;
+  frontView: FrontViewKind | null;
+  holdsContent: boolean;
+  widthCm: number | null;
+  heightCm: number | null;
+  depthCm: number | null;
+  frameX: number | null;
+  frameY: number | null;
+  uprights: number[];
+  parentId: string | null;
+  looseLines: number;
+  childCount: number;
+  containerCount: number;
+}
+export interface FrontContainer {
+  id: string;
+  code: string;
+  locationId: string;
+  typeCode: string;
+  typeName: string;
+  widthCm: number | null;
+  heightCm: number | null;
+  ownSize: boolean;
+  frameX: number | null;
+  frameY: number | null;
+  description: string | null;
+  contentDescription: string | null;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  responsibleName: string | null;
+  childCount: number;
+  contentLines: number;
+}
+export interface FrontViewData {
+  location: FrontLocation;
+  path: PathItem[];
+  children: FrontLocation[];
+  grandchildren: FrontLocation[];
+  containers: FrontContainer[];
+  canEdit: boolean;
+}
+export interface GeoInput { id: string; frameX?: number | null; frameY?: number | null; widthCm?: number | null; heightCm?: number | null }
+export interface FrontViewInput {
+  widthCm?: number | null; heightCm?: number | null; depthCm?: number | null; uprights?: number[];
+  children?: GeoInput[]; containers?: GeoInput[];
+}
+export interface FrontViewTypes {
+  locationTypes: Array<{ code: string; name: string; frontView: FrontViewKind | null }>;
+  containerTypes: Array<{ code: string; name: string; widthCm: number | null; heightCm: number | null }>;
+}
+
 export const api = {
+  frontView: (id: string) => request<FrontViewData>('GET', `/api/locations/${id}/front-view`),
+  saveFrontView: (id: string, data: FrontViewInput) => request<FrontViewData>('PUT', `/api/locations/${id}/front-view`, data),
+  frontViewTypes: () => request<FrontViewTypes>('GET', '/api/front-view/types'),
+  setFrontViewKind: (code: string, frontView: FrontViewKind | null) =>
+    request<{ type: { code: string; frontView: FrontViewKind | null } }>('PUT', `/api/location-types/${code}/front-view`, { frontView }),
+  setContainerTypeSize: (code: string, widthCm: number | null, heightCm: number | null) =>
+    request<{ type: { code: string } }>('PUT', `/api/container-types/${code}/size`, { widthCm, heightCm }),
   me: () => request<{ user: User }>('GET', '/api/auth/me'),
   login: (username: string, password: string) =>
     request<{ user: User }>('POST', '/api/auth/login', { username, password }),
