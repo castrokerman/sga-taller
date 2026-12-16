@@ -21,35 +21,53 @@ Decisiones tomadas:
 
 ## 1. Instalar la rama sin tocar la versión del piloto
 
-La versión del piloto y esta rama deben ir en **carpetas distintas y con datos
-distintos**, para que las pruebas no mezclen nada.
+La rama se instala como un **segundo programa**, en otra carpeta, con su propia
+base de datos y en otro puerto. El piloto sigue funcionando igual.
 
-1. Entra en <https://github.com/castrokerman/sga-taller/tree/labo-organizador>.
-2. Pulsa el botón verde «Code» y después «Download ZIP».
-3. Descomprímelo en una carpeta nueva, por ejemplo `C:\sga-labo`
-   (no encima de `C:\sga-taller`).
-4. Copia el archivo `.env` de `C:\sga-taller` a `C:\sga-labo` y añade al
-   final estas dos líneas, para que no choque con el piloto:
+1. Entra en <https://github.com/castrokerman/sga-taller/tree/labo-organizador>,
+   pulsa «Code» → «Download ZIP» y descomprímelo en una carpeta **nueva**, por
+   ejemplo `C:\sga-labo`. Nunca encima de `C:\sga-taller`.
+2. Copia el archivo `.env` de `C:\sga-taller` a `C:\sga-labo` y, en la copia,
+   cambia estas líneas (ya existen, solo cambia el valor):
 
    ```
    HTTP_PORT=8080
    HTTPS_PORT=8443
+   HTTPS_SUFFIX=:8443
+   BACKUP_PATH=./backups
+   ADMIN_PASSWORD=una-contrasena-de-10-o-mas
+   SEED_DEMO=true
    ```
 
-5. En la ventana negra:
+   `BACKUP_PATH` evita que sus copias se mezclen con las del piloto.
+   `ADMIN_PASSWORD` hace falta porque esta base de datos empieza vacía.
+3. En la ventana negra:
 
    ```
    cd C:\sga-labo
-   docker compose -p sga-labo up --build -d
+   docker compose up --build -d
    ```
 
-   El `-p sga-labo` es importante: hace que esta copia tenga su propia base de
-   datos, vacía. Sin él, usaría la del piloto. **Ponlo siempre** en los
-   comandos de esta carpeta.
+   En esta rama el `docker-compose.yml` se llama `sga-labo` (el del piloto,
+   `sga-taller`), así que Docker crea contenedores y base de datos aparte.
+4. Abre <https://localhost:8443>. El piloto sigue en <https://localhost>.
 
-6. Abre <https://localhost:8443> y entra con el administrador del `.env`.
+Para pararla: `cd C:\sga-labo` y `docker compose down` (sin `-v`). No afecta al piloto.
 
-Para pararla: `docker compose -p sga-labo down` (los datos se conservan).
+### Probar con una copia de los datos reales (opcional)
+
+1. Copia un fichero `sga-....dump` de la carpeta de copias del piloto a
+   `C:\sga-labo\backups`.
+2. En `C:\sga-labo`:
+
+   ```
+   docker compose stop api
+   docker compose exec backup sh /scripts/restore.sh /backups/sga-AAAAMMDD-HHMMSS.dump
+   docker compose start api
+   ```
+
+   La prueba pasa a tener los datos del piloto de ese momento, y al arrancar se
+   le añade lo nuevo de la rama. El piloto no se entera de nada.
 
 ## 2. Ver una ubicación de frente
 

@@ -8,7 +8,10 @@
 #
 # Los datos viven en volúmenes de Docker y sobreviven a reinicios y actualizaciones.
 
-name: sga-taller
+# Rama labo-organizador: nombre propio para que esta copia tenga sus propios
+# contenedores y su propia base de datos y nunca toque la del piloto (sga-taller).
+# Al fusionar con main, volver a «sga-taller».
+name: sga-labo
 
 services:
   db:
